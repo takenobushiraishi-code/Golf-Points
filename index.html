@@ -2,262 +2,415 @@
 
 <html lang="ja">
 <head>
-  <meta charset="UTF-8"/>
-  <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
-  <meta name="apple-mobile-web-app-capable" content="yes"/>
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
-  <meta name="apple-mobile-web-app-title" content="Golf Points"/>
-  <meta name="theme-color" content="#0a1109"/>
-  <title>GOLF POINTS</title>
-  <style>
-    *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
-    html,body{margin:0;padding:0;background:#0a1109;overscroll-behavior:none;}
-    body{-webkit-text-size-adjust:100%;}
-    #root{min-height:100vh;}
-  </style>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="Golf Points"/>
+<meta name="theme-color" content="#0a1109"/>
+<title>GOLF POINTS</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0;padding:0;}
+html,body{background:#0a1109;color:#e8ebe9;font-family:'Hiragino Mincho ProN','Yu Mincho',Georgia,serif;overscroll-behavior:none;-webkit-text-size-adjust:100%;}
+#app{max-width:440px;margin:0 auto;min-height:100vh;padding-bottom:24px;background:radial-gradient(ellipse at top,#142019 0%,#0a1109 70%);}
+.hdr{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid #243029;background:rgba(10,17,9,0.95);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);}
+.scr{padding:12px 12px 0;}
+button{font-family:'Hiragino Mincho ProN','Yu Mincho',Georgia,serif;-webkit-appearance:none;}
+input{font-family:'Hiragino Mincho ProN','Yu Mincho',Georgia,serif;}
+</style>
 </head>
 <body>
-<div id="root"></div>
-<script type="module">
-import{h,render}from'https://esm.sh/preact@10.19.3';
-import{useState,useMemo}from'https://esm.sh/preact@10.19.3/hooks';
-import htm from'https://esm.sh/htm@3.1.1';
-const html=htm.bind(h);
+<div id="app"></div>
+<script>
+var HOLES=18,PT_MIN=-100,PT_MAX=100;
+var RATES=[50,100,200,300,500,1000];
+var G={bg:"#0a1109",surf:"#131c16",surf2:"#1c2820",bdr:"#243029",bdr2:"#324036",gold:"#d4af6e",goldL:"#ecd0a0",goldD:"#9a7a3a",green:"#7ed3a4",red:"#ed8888",text:"#e8ebe9",dim:"#a0aea6",muted:"#5a6b62"};
+var PAL=[G.gold,G.green,"#82b3ea","#e8b87e","#c89eea"];
 
-const HOLES=18,PT_MIN=-100,PT_MAX=100;
-const RATES=[50,100,200,300,500,1000];
-const G={bg:”#0a1109”,surface:”#131c16”,surface2:”#1c2820”,border:”#243029”,border2:”#324036”,gold:”#d4af6e”,goldL:”#ecd0a0”,goldD:”#9a7a3a”,green:”#7ed3a4”,red:”#ed8888”,blue:”#82b3ea”,amber:”#e8b87e”,purple:”#c89eea”,text:”#e8ebe9”,textDim:”#a0aea6”,muted:”#5a6b62”};
-const PALETTE=[G.gold,G.green,G.blue,G.amber,G.purple];
-const FS=”‘Hiragino Mincho ProN’,‘Yu Mincho’,Georgia,serif”;
-const FN=“Georgia,‘Times New Roman’,serif”;
+var ST={
+phase:“home”,
+playerCount:4,
+playerNames:[””,””,””,””],
+games:[
+{id:“olympic”,name:“オリンピック”,enabled:true,rate:100,custom:false},
+{id:“vegas”,name:“ラスベガス”,enabled:false,rate:100,custom:false},
+{id:“c1”,name:””,enabled:false,rate:100,custom:true},
+{id:“c2”,name:””,enabled:false,rate:100,custom:true},
+{id:“c3”,name:””,enabled:false,rate:100,custom:true}
+],
+scores:{},
+hole:0,
+sbTab:“all”,
+sbView:“pts”
+};
 
-const fmtYen=v=>{if(v===0)return”±¥0”;if(Math.abs(v)>=10000){const k=(v/1000).toFixed(1).replace(/.0$/,””);return(v>0?”+”:“−”)+“¥”+Math.abs(parseFloat(k))+“k”;}return(v>0?”+”:“−”)+“¥”+Math.abs(v).toLocaleString();};
-const fmtYenFull=v=>v===0?“±¥0”:(v>0?”+”:“−”)+“¥”+Math.abs(v).toLocaleString();
-const fmtPts=v=>v>0?`+${v}`:`${v}`;
-const ptColor=v=>v>0?G.green:v<0?G.red:G.textDim;
-const short=n=>!n?””:(n.length<=3?n:n.slice(0,3));
+function setState(upd){
+var prev=ST.phase;
+var next=typeof upd===“function”?upd(ST):upd;
+for(var k in next)ST[k]=next[k];
+render();
+if(ST.phase!==prev)window.scrollTo(0,0);
+}
 
-function calcHoleYens(scores,gid,h,rate,pc){
-const pts=Array.from({length:pc},(_,p)=>scores[gid]?.[h]?.[p]??0);
-const avg=pts.reduce((a,b)=>a+b,0)/pc;
-const yens=pts.map(p=>Math.round((p-avg)*rate*pc));
-const tot=yens.reduce((a,b)=>a+b,0);
-if(tot!==0){let mi=0;for(let i=1;i<yens.length;i++)if(Math.abs(yens[i])>Math.abs(yens[mi]))mi=i;yens[mi]-=tot;}
+// CALC
+function holeYens(gid,h,rate){
+var pc=ST.playerCount;
+var pts=[],i,p;
+for(i=0;i<pc;i++)pts.push(((ST.scores[gid]||{})[h]||{})[i]||0);
+var sum=0;for(i=0;i<pts.length;i++)sum+=pts[i];
+var avg=sum/pc;
+var yens=pts.map(function(v){return Math.round((v-avg)*rate*pc);});
+var tot=0;for(i=0;i<yens.length;i++)tot+=yens[i];
+if(tot!==0){var mi=0;for(i=1;i<yens.length;i++)if(Math.abs(yens[i])>Math.abs(yens[mi]))mi=i;yens[mi]-=tot;}
 return yens;
 }
-function calcGamePts(scores,gid,p){let s=0;for(let h=0;h<HOLES;h++){const v=scores[gid]?.[h]?.[p];if(typeof v===“number”)s+=v;}return s;}
-function calcGameYen(scores,gid,rate,p,pc){let s=0;for(let h=0;h<HOLES;h++)s+=calcHoleYens(scores,gid,h,rate,pc)[p]||0;return s;}
-function calcGrand(scores,games,p,pc){return games.filter(g=>g.enabled).reduce((s,g)=>s+calcGameYen(scores,g.id,g.rate,p,pc),0);}
+function gamePts(gid,p){var s=0;for(var h=0;h<HOLES;h++){var v=((ST.scores[gid]||{})[h]||{})[p];if(typeof v===“number”)s+=v;}return s;}
+function gameYen(gid,rate,p){var s=0;for(var h=0;h<HOLES;h++)s+=holeYens(gid,h,rate)[p]||0;return s;}
+function grand(p){var eg=ST.games.filter(function(g){return g.enabled;});return eg.reduce(function(s,g){return s+gameYen(g.id,g.rate,p);},0);}
 
-// ── ATOMS ──
-function Btn({children,onClick,variant=“primary”,style={},disabled}){
-const base={borderRadius:10,padding:“13px 18px”,fontSize:14,fontWeight:600,letterSpacing:“0.06em”,fontFamily:FS,cursor:disabled?“not-allowed”:“pointer”,opacity:disabled?0.4:1,border:“none”,transition:“all 0.15s”};
-const V={primary:{background:`linear-gradient(135deg,${G.goldL},${G.goldD})`,color:”#0a1109”,width:“100%”,boxShadow:`0 2px 12px ${G.gold}30`},secondary:{background:“transparent”,color:G.gold,border:`1px solid ${G.gold}`,width:“100%”},ghost:{background:“transparent”,color:G.textDim,border:`1px solid ${G.border}`}};
-return html`<button onClick=${disabled?undefined:onClick} style=${{...base,...V[variant],...style}}>${children}</button>`;
+// FORMAT
+function fy(v){if(v===0)return”±¥0”;if(Math.abs(v)>=10000){var k=(v/1000).toFixed(1).replace(/.0$/,””);return(v>0?”+”:“−”)+“¥”+Math.abs(parseFloat(k))+“k”;}return(v>0?”+”:“−”)+“¥”+Math.abs(v).toLocaleString();}
+function fyf(v){return v===0?“±¥0”:(v>0?”+”:“−”)+“¥”+Math.abs(v).toLocaleString();}
+function fp(v){return v>0?”+”+v:””+v;}
+function pcol(v){return v>0?G.green:v<0?G.red:G.dim;}
+function sh(n){return!n?””:(n.length<=3?n:n.slice(0,3));}
+function pids(){return Array.from({length:ST.playerCount},function(_,i){return i;});}
+function names(){return ST.playerNames.map(function(n,i){return n||“P”+(i+1);});}
+function enabled(){return ST.games.filter(function(g){return g.enabled;});}
+
+// UI HELPERS
+function card(inner,sty){return’<div style="background:'+G.surf+';border:1px solid '+G.bdr+';border-radius:14px;padding:16px;margin-bottom:12px;'+(sty||'')+'">’+inner+’</div>’;}
+function lbl(t){return’<div style="font-size:10px;color:'+G.muted+';letter-spacing:0.25em;text-transform:uppercase;margin-bottom:10px;font-weight:600;">’+t+’</div>’;}
+function bigBtn(label,id,variant){
+var s=variant===“ghost”?‘background:transparent;color:’+G.dim+’;border:1px solid ‘+G.bdr+’;’:variant===“sec”?‘background:transparent;color:’+G.gold+’;border:1px solid ‘+G.gold+’;width:100%;’:‘background:linear-gradient(135deg,’+G.goldL+’,’+G.goldD+’);color:#0a1109;width:100%;box-shadow:0 2px 12px ‘+G.gold+‘30;’;
+return’<button data-a="'+id+'" style="border-radius:10px;padding:13px 18px;font-size:14px;font-weight:600;letter-spacing:0.06em;cursor:pointer;border:none;'+s+'">’+label+’</button>’;
 }
-function Card({children,style={}}){return html`<div style=${{background:G.surface,border:`1px solid ${G.border}`,borderRadius:14,padding:16,marginBottom:12,...style}}>${children}</div>`;}
-function Lbl({children,style={}}){return html`<div style=${{fontSize:10,color:G.muted,letterSpacing:"0.25em",textTransform:"uppercase",marginBottom:10,fontFamily:FS,fontWeight:600,...style}}>${children}</div>`;}
-function Toggle({on,onChange}){
-return html`<button onClick=${()=>onChange(!on)} style=${{width:46,height:26,borderRadius:13,border:"none",background:on?G.gold:G.border2,cursor:"pointer",position:"relative",transition:"background 0.2s"}}> <div style=${{position:"absolute",top:3,left:on?23:3,width:20,height:20,borderRadius:10,background:"#fff",transition:"left 0.2s",boxShadow:"0 1px 3px rgba(0,0,0,0.3)"}}></div> </button>`;
-}
-function CompactInput({label,value,onChange}){
-const dec=e=>{e.stopPropagation();onChange(Math.max(PT_MIN,value-1));};
-const inc=e=>{e.stopPropagation();onChange(Math.min(PT_MAX,value+1));};
-const c=ptColor(value);
-const btn={width:28,height:28,borderRadius:14,border:`1px solid ${G.border2}`,background:G.surface2,color:G.text,fontSize:18,cursor:“pointer”,flexShrink:0,fontWeight:300,padding:0,display:“flex”,alignItems:“center”,justifyContent:“center”};
-return html`<div style=${{display:"flex",alignItems:"center",gap:4,padding:"5px 0"}}> <div style=${{width:34,fontSize:10,color:G.textDim,fontFamily:FS,flexShrink:0,overflow:"hidden",whiteSpace:"nowrap",fontWeight:600}}>${label}</div> <button onClick=${dec} style=${btn}>−</button> <button onClick=${()=>onChange(0)} style=${{flex:1,height:28,fontSize:14,fontWeight:700,color:c,fontFamily:FN,background:`${c}10`,border:`1px solid ${c}30`,borderRadius:5,cursor:“pointer”,padding:0}}>${fmtPts(value)}</button>
-<button onClick=${inc} style=${btn}>+</button>
-
-  </div>`;
-}
-
-// ── HOME ──
-function HomeScreen({onStart}){
-return html`<div style=${{padding:"60px 20px 20px",textAlign:"center"}}> <div style=${{fontSize:64,marginBottom:16,filter:"drop-shadow(0 2px 12px rgba(212,175,110,0.3))"}}>⛳</div> <h1 style=${{fontSize:32,color:G.gold,letterSpacing:"0.15em",margin:"0 0 8px",fontFamily:FS,fontWeight:700}}>GOLF POINTS</h1> <div style=${{width:60,height:1,background:G.gold,margin:"12px auto 14px",opacity:0.6}}></div> <p style=${{fontSize:11,color:G.muted,letterSpacing:"0.3em",textTransform:"uppercase",margin:"0 0 50px",fontFamily:FS}}>Score Management</p> <div style=${{textAlign:"left",marginBottom:30}}> ${[{icon:"🏅",name:"オリンピック",desc:"金銀銅鉄方式 (4-3-2-1pt等)"},{icon:"🎰",name:"ラスベガス",desc:"ホール毎に点数を入力"},{icon:"✦",name:"カスタム×3",desc:"OB・ハンデ等を自由設定"}].map(g=>html`
-<div style=${{display:“flex”,alignItems:“center”,gap:16,padding:“14px 16px”,marginBottom:10,background:G.surface,border:`1px solid ${G.border}`,borderRadius:12}}>
-<span style=${{fontSize:24,color:G.gold}}>${g.icon}</span>
-<div>
-<div style=${{fontSize:14,fontWeight:700,color:G.text,fontFamily:FS}}>${g.name}</div>
-<div style=${{fontSize:11,color:G.muted,marginTop:2}}>${g.desc}</div>
-</div>
-</div>`)} </div> <div style=${{background:`${G.gold}10`,border:`1px solid ${G.gold}40`,borderRadius:10,padding:12,marginBottom:24,fontSize:11,color:G.textDim,lineHeight:1.6,fontFamily:FS,textAlign:“left”}}>
-<div style=${{color:G.gold,fontWeight:700,marginBottom:4}}>💡 計算方式（ゼロサム）</div>
-金額 = (自分の点数 − 全員の平均) × レート × 人数${””}
-合計は常に¥0になります。
-</div>
-<${Btn} onClick=${onStart}>セットアップを開始<//>
-
-  </div>`;
+function tog(on,id){return’<button data-a="'+id+'" style="width:46px;height:26px;border-radius:13px;border:none;background:'+(on?G.gold:G.bdr2)+';cursor:pointer;position:relative;flex-shrink:0;"><div style="position:absolute;top:3px;left:'+(on?23:3)+'px;width:20px;height:20px;border-radius:10px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,0.3);"></div></button>’;}
+function cmpInp(label,val,incId,decId,rstId){
+var c=pcol(val);
+var b=‘border:1px solid ‘+G.bdr2+’;background:’+G.surf2+’;color:’+G.text+’;width:28px;height:28px;border-radius:14px;font-size:18px;cursor:pointer;font-weight:300;padding:0;flex-shrink:0;’;
+return’<div style="display:flex;align-items:center;gap:4px;padding:5px 0;">’+
+‘<div style="width:34px;font-size:10px;color:'+G.dim+';flex-shrink:0;overflow:hidden;white-space:nowrap;font-weight:600;">’+label+’</div>’+
+‘<button data-a="'+decId+'" style="'+b+'">−</button>’+
+‘<button data-a="'+rstId+'" style="flex:1;height:28px;font-size:14px;font-weight:700;color:'+c+';font-family:Georgia,serif;background:'+c+'18;border:1px solid '+c+'30;border-radius:5px;cursor:pointer;padding:0;">’+fp(val)+’</button>’+
+‘<button data-a="'+incId+'" style="'+b+'">+</button>’+
+‘</div>’;
 }
 
-// ── SETUP ──
-function SetupScreen({st,setSt,onNext,onBack}){
-const upd=(k,v)=>setSt(s=>({…s,[k]:v}));
-const updName=(i,v)=>setSt(s=>{const n=[…s.playerNames];n[i]=v;return{…s,playerNames:n};});
-const updGame=(idx,k,v)=>setSt(s=>{const g=[…s.games];g[idx]={…g[idx],[k]:v};return{…s,games:g};});
-const pids=Array.from({length:st.playerCount},(_,i)=>i);
-const enCount=st.games.filter(g=>g.enabled).length;
-const ok=pids.every(i=>st.playerNames[i].trim())&&enCount>0&&st.games.every(g=>!g.enabled||(g.isCustom?g.name.trim():true));
-
-const tabBtn=(n)=>html`<button onClick=${()=>upd("playerCount",n)} style=${{flex:1,padding:"10px 0",borderRadius:8,fontFamily:FS,fontSize:14,cursor:"pointer",border:`1px solid ${st.playerCount===n?G.gold:G.border}`,background:st.playerCount===n?`${G.gold}18`:"transparent",color:st.playerCount===n?G.gold:G.textDim,fontWeight:st.playerCount===n?700:400}}>${n}名</button>`;
-
-return html`<div> <${Card}> <${Lbl}>プレイヤー人数<//> <div style=${{display:"flex",gap:6}}>${[2,3,4].map(n=>tabBtn(n))}</div> <div style=${{marginTop:14}}> <${Lbl}>プレイヤー名<//> ${pids.map(i=>html`<div style=${{display:“flex”,alignItems:“center”,gap:10,marginBottom:8}}>
-<div style=${{width:8,height:8,borderRadius:4,background:PALETTE[i],flexShrink:0}}></div>
-<input value=${st.playerNames[i]} onInput=${e=>updName(i,e.target.value)} placeholder=${`Player ${i+1}`}
-style=${{flex:1,background:G.bg,border:`1px solid ${G.border}`,borderRadius:8,padding:“10px 12px”,color:G.text,fontSize:15,fontFamily:FS,outline:“none”}}/>
-</div>`)} </div> <//> <${Card}> <div style=${{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}> <${Lbl} style=${{marginBottom:0}}>ゲーム設定<//> <span style=${{fontSize:11,color:G.muted}}>${enCount}件 ON</span> </div> <div style=${{fontSize:11,color:G.muted,marginBottom:14}}>ONにしたゲームのみ入力画面に表示</div> ${st.games.map((g,idx)=>html`<div style=${{padding:12,marginBottom:8,borderRadius:10,background:g.enabled?G.surface2:“transparent”,border:`1px solid ${g.enabled?G.border2:G.border}`}}>
-<div style=${{display:“flex”,alignItems:“center”,gap:10,marginBottom:g.enabled?10:0}}>
-${g.isCustom
-?html`<input value=${g.name} onInput=${e=>updGame(idx,"name",e.target.value)} placeholder=${`カスタム${idx-1} (例: OB)`} style=${{flex:1,background:G.bg,border:`1px solid ${G.border}`,borderRadius:6,padding:"8px 10px",color:G.text,fontSize:14,fontFamily:FS,outline:"none"}}/>`
-:html`<div style=${{flex:1,fontSize:15,color:g.enabled?G.gold:G.textDim,fontFamily:FS,fontWeight:700}}>${g.id==="olympic"?"🏅 ":"🎰 "}${g.name}</div>`}
-<${Toggle} on=${g.enabled} onChange=${v=>updGame(idx,“enabled”,v)}/>
-</div>
-${g.enabled&&html`<div> <div style=${{fontSize:10,color:G.muted,marginBottom:5,letterSpacing:"0.15em"}}>RATE / POINT</div> <div style=${{display:"flex",gap:4}}> ${RATES.map(r=>html`<button onClick=${()=>updGame(idx,“rate”,r)} style=${{flex:1,padding:“7px 0”,borderRadius:6,fontFamily:FS,fontSize:11,cursor:“pointer”,border:`1px solid ${g.rate===r?G.gold:G.border}`,background:g.rate===r?`${G.gold}18`:“transparent”,color:g.rate===r?G.gold:G.textDim,fontWeight:g.rate===r?700:400}}>¥${r}</button>`)} </div> </div>`}
-</div>`)}
-<//>
-<div style=${{display:“flex”,gap:8}}>
-<${Btn} variant=“ghost” onClick=${onBack} style=${{flex:“0 0 80px”}}>← 戻る<//>
-<${Btn} onClick=${onNext} disabled=${!ok} style=${{flex:1}}>ゲーム開始 ⛳<//>
-</div>
-
-  </div>`;
+// SCREENS
+function homeHTML(){
+return’<div style="padding:60px 20px 20px;text-align:center;">’+
+‘<div style="font-size:64px;margin-bottom:16px;">⛳</div>’+
+‘<h1 style="font-size:32px;color:'+G.gold+';letter-spacing:0.15em;margin:0 0 8px;font-weight:700;">GOLF POINTS</h1>’+
+‘<div style="width:60px;height:1px;background:'+G.gold+';margin:12px auto 14px;opacity:0.6;"></div>’+
+‘<p style="font-size:11px;color:'+G.muted+';letter-spacing:0.3em;text-transform:uppercase;margin:0 0 50px;">Score Management</p>’+
+‘<div style="text-align:left;margin-bottom:30px;">’+
+[[“🏅”,“オリンピック”,“金銀銅鉄方式 (4-3-2-1pt等)”],[“🎰”,“ラスベガス”,“ホール毎に点数を入力”],[“✦”,“カスタム×3”,“OB・ハンデ等を自由設定”]].map(function(r){
+return’<div style="display:flex;align-items:center;gap:16px;padding:14px 16px;margin-bottom:10px;background:'+G.surf+';border:1px solid '+G.bdr+';border-radius:12px;">’+
+‘<span style="font-size:24px;color:'+G.gold+';">’+r[0]+’</span>’+
+‘<div><div style="font-size:14px;font-weight:700;color:'+G.text+';">’+r[1]+’</div><div style="font-size:11px;color:'+G.muted+';margin-top:2px;">’+r[2]+’</div></div>’+
+‘</div>’;
+}).join(’’)+
+‘</div>’+
+‘<div style="background:'+G.gold+'18;border:1px solid '+G.gold+'40;border-radius:10px;padding:12px;margin-bottom:24px;font-size:11px;color:'+G.dim+';line-height:1.6;text-align:left;">’+
+‘<div style="color:'+G.gold+';font-weight:700;margin-bottom:4px;">💡 計算方式（ゼロサム）</div>’+
+‘金額=(自分の点数−全員の平均)×レート×人数<br>合計は常に¥0になります。’+
+‘</div>’+
+bigBtn(“セットアップを開始”,“go-setup”)+
+‘</div>’;
 }
 
-// ── PLAY ──
-function PlayScreen({st,setSt,onScoreboard,onResult}){
-const{playerCount:pc,playerNames,games,scores,currentHole:ch}=st;
-const pids=Array.from({length:pc},(_,i)=>i);
-const names=playerNames.map((n,i)=>n||`P${i+1}`);
-const enabled=games.filter(g=>g.enabled);
-const setScore=(gid,p,v)=>setSt(s=>{const sc={…s.scores};sc[gid]={…(sc[gid]||{})};sc[gid][ch]={…(sc[gid][ch]||{})};sc[gid][ch][p]=v;return{…s,scores:sc};});
-const goHole=h=>setSt(s=>({…s,currentHole:Math.max(0,Math.min(HOLES-1,h))}));
-const totals=useMemo(()=>pids.map(p=>calcGrand(scores,games,p,pc)),[JSON.stringify(scores),JSON.stringify(games),pc]);
-const nb=dis=>({width:36,height:36,borderRadius:18,border:`1px solid ${G.border2}`,background:G.surface,color:dis?G.muted:G.gold,cursor:dis?“not-allowed”:“pointer”,fontSize:18,padding:0,flexShrink:0,display:“flex”,alignItems:“center”,justifyContent:“center”});
-const horiz=pc===3;
-const grid=pc===2?{gridTemplateColumns:“1fr 1fr”}:pc===3?{gridTemplateColumns:“1fr”}:{gridTemplateColumns:“1fr 1fr”};
-
-return html`<div> <div style=${{display:"flex",alignItems:"center",gap:8,marginBottom:8}}> <button onClick=${()=>goHole(ch-1)} disabled=${ch===0} style=${nb(ch===0)}>‹</button> <div style=${{flex:1,textAlign:"center"}}> <div style=${{fontSize:9,color:G.muted,letterSpacing:"0.25em",fontFamily:FS}}>HOLE</div> <div style=${{fontSize:22,fontWeight:700,color:G.gold,fontFamily:FN,lineHeight:1.05}}>${ch+1}<span style=${{fontSize:12,color:G.muted,fontWeight:400}}> / ${HOLES}</span></div> </div> <button onClick=${onScoreboard} style=${{...nb(false),color:G.textDim,fontSize:14}}>📋</button> <button onClick=${onResult} style=${{...nb(false),color:G.textDim,fontSize:14}}>🏁</button> <button onClick=${()=>goHole(ch+1)} disabled=${ch===HOLES-1} style=${nb(ch===HOLES-1)}>›</button> </div> <div style=${{display:"flex",gap:2,marginBottom:12}}> ${Array.from({length:HOLES},(_,i)=>{ const has=enabled.some(g=>pids.some(p=>typeof scores[g.id]?.[i]?.[p]==="number")); return html`<button onClick=${()=>goHole(i)} style=${{flex:1,height:18,borderRadius:3,border:“none”,cursor:“pointer”,background:i===ch?G.gold:has?`${G.gold}50`:G.border,color:i===ch?”#0a1109”:G.muted,fontSize:9,fontWeight:700,fontFamily:FN,padding:0}}>${i+1}</button>`; })} </div> <div style=${{display:"grid",gridTemplateColumns:"1fr 1fr",gap:4,marginBottom:10,padding:8,background:G.surface2,borderRadius:10,border:`1px solid ${G.border}`}}> ${pids.map(p=>{const v=totals[p];return html`<div style=${{display:“flex”,alignItems:“center”,gap:6,padding:“2px 4px”,minWidth:0}}>
-<div style=${{width:6,height:6,borderRadius:3,background:PALETTE[p],flexShrink:0}}></div>
-<div style=${{fontSize:11,color:G.text,fontFamily:FS,overflow:“hidden”,textOverflow:“ellipsis”,whiteSpace:“nowrap”,flex:1,minWidth:0}}>${names[p]}</div>
-<div style=${{fontSize:12,fontWeight:700,color:v>0?G.green:v<0?G.red:G.muted,fontFamily:FN,flexShrink:0}}>${fmtYen(v)}</div>
-</div>`;})} </div> <div style=${{display:"grid",...grid,gap:6}}> ${pids.map(p=>html`<div style=${{background:G.surface,border:`1px solid ${G.border}`,borderRadius:10,padding:horiz?“8px 10px”:“10px 10px 6px”,minWidth:0,display:horiz?“flex”:“block”,alignItems:horiz?“center”:undefined,gap:horiz?10:undefined}}>
-<div style=${{display:“flex”,alignItems:“center”,gap:6,marginBottom:horiz?0:6,paddingBottom:horiz?0:6,paddingRight:horiz?8:0,borderBottom:horiz?“none”:`1px solid ${G.border}`,borderRight:horiz?`1px solid ${G.border}`:“none”,width:horiz?90:“auto”,flexShrink:0}}>
-<div style=${{width:8,height:8,borderRadius:4,background:PALETTE[p],flexShrink:0}}></div>
-<div style=${{flex:1,fontSize:12,fontWeight:700,color:G.text,fontFamily:FS,overflow:“hidden”,textOverflow:“ellipsis”,whiteSpace:“nowrap”,minWidth:0}}>${names[p]}</div>
-</div>
-<div style=${{flex:horiz?1:“auto”,minWidth:0}}>
-${enabled.map(g=>html`<${CompactInput} label=${short(g.name)} value=${scores[g.id]?.[ch]?.[p]??0} onChange=${v=>setScore(g.id,p,v)}/>`)}
-</div>
-</div>`)}
-</div>
-<div style=${{fontSize:10,color:G.muted,textAlign:“center”,marginTop:10,fontFamily:FS}}>※ 数字タップで0リセット ・ 📋スコアボード ・ 🏁集計</div>
-
-  </div>`;
+function setupHTML(){
+var ps=pids(),eg=enabled();
+var ok=ps.every(function(i){return ST.playerNames[i].trim();})&&eg.length>0&&ST.games.every(function(g){return !g.enabled||(g.custom?g.name.trim():true);});
+var html=’’;
+html+=card(
+lbl(“プレイヤー人数”)+
+‘<div style="display:flex;gap:6px;">’+ [2,3,4].map(function(n){
+var sel=ST.playerCount===n;
+return’<button data-a="pc-'+n+'" style="flex:1;padding:10px 0;border-radius:8px;font-size:14px;cursor:pointer;border:1px solid '+(sel?G.gold:G.bdr)+';background:'+(sel?G.gold+'28':'transparent')+';color:'+(sel?G.gold:G.dim)+';font-weight:'+(sel?700:400)+';">’+n+‘名</button>’;
+}).join(’’)+’</div>’+
+‘<div style="margin-top:14px;">’+lbl(“プレイヤー名”)+
+ps.map(function(i){
+return’<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">’+
+‘<div style="width:8px;height:8px;border-radius:4px;background:'+PAL[i]+';flex-shrink:0;"></div>’+
+‘<input data-a=“name-’+i+’” value=”’+ST.playerNames[i].replace(/”/g,’"’)+’” placeholder=“Player ‘+(i+1)+’” style=“flex:1;background:’+G.bg+’;border:1px solid ‘+G.bdr+’;border-radius:8px;padding:10px 12px;color:’+G.text+’;font-size:15px;outline:none;”/>’+
+‘</div>’;
+}).join(’’)+
+‘</div>’
+);
+var ghtml=
+‘<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">’+lbl(“ゲーム設定”)+’<span style="font-size:11px;color:'+G.muted+';">’+eg.length+‘件 ON</span></div>’+
+‘<div style="font-size:11px;color:'+G.muted+';margin-bottom:14px;">ONにしたゲームのみ入力画面に表示</div>’;
+ST.games.forEach(function(g,idx){
+ghtml+=’<div style="padding:12px;margin-bottom:8px;border-radius:10px;background:'+(g.enabled?G.surf2:'transparent')+';border:1px solid '+(g.enabled?G.bdr2:G.bdr)+';">’+
+‘<div style="display:flex;align-items:center;gap:10px;margin-bottom:'+(g.enabled?10:0)+'px;">’+
+(g.custom?’<input data-a=“gname-’+idx+’” value=”’+g.name.replace(/”/g,’"’)+’” placeholder=“カスタム名 (例: OB)” style=“flex:1;background:’+G.bg+’;border:1px solid ‘+G.bdr+’;border-radius:6px;padding:8px 10px;color:’+G.text+’;font-size:14px;outline:none;”/>’:
+‘<div style="flex:1;font-size:15px;color:'+(g.enabled?G.gold:G.dim)+';font-weight:700;">’+(g.id===“olympic”?“🏅 “:“🎰 “)+g.name+’</div>’)+
+tog(g.enabled,“gtog-”+idx)+
+‘</div>’+
+(g.enabled?’<div><div style="font-size:10px;color:'+G.muted+';margin-bottom:5px;letter-spacing:0.15em;">RATE / POINT</div>’+
+‘<div style="display:flex;gap:4px;">’+RATES.map(function(r){var sel=g.rate===r;return’<button data-a="rate-'+idx+'-'+r+'" style="flex:1;padding:7px 0;border-radius:6px;font-size:11px;cursor:pointer;border:1px solid '+(sel?G.gold:G.bdr)+';background:'+(sel?G.gold+'28':'transparent')+';color:'+(sel?G.gold:G.dim)+';font-weight:'+(sel?700:400)+';">¥’+r+’</button>’;}).join(’’)+’</div></div>’:’’)+
+‘</div>’;
+});
+html+=card(ghtml);
+html+=’<div style="display:flex;gap:8px;">’+bigBtn(“← 戻る”,“go-home”,“ghost”)+’<div style="flex:1;">’+bigBtn(“ゲーム開始 ⛳”,ok?“go-play”:“noop”)+’</div></div>’;
+return html;
 }
 
-// ── SCOREBOARD ──
-function ScoreboardScreen({st,setSt,onBack}){
-const{playerCount:pc,playerNames,games,scores}=st;
-const pids=Array.from({length:pc},(_,i)=>i);
-const names=playerNames.map((n,i)=>n||`P${i+1}`);
-const enabled=games.filter(g=>g.enabled);
-const[tab,setTab]=useState(“all”);
-const[view,setView]=useState(“pts”);
-const isAll=tab===“all”;
-const game=isAll?null:enabled.find(g=>g.id===tab)||enabled[0];
-const jumpTo=h=>setSt(s=>({…s,currentHole:h}));
-const cw=`${100/(pc+1)}%`;
-const sumYenH=(h,p)=>enabled.reduce((a,g)=>a+calcHoleYens(scores,g.id,h,g.rate,pc)[p],0);
-const sumYenTot=p=>enabled.reduce((a,g)=>a+calcGameYen(scores,g.id,g.rate,p,pc),0);
+function playHTML(){
+var ps=pids(),ns=names(),eg=enabled(),ch=ST.hole;
+var tots=ps.map(function(p){return grand(p);});
+var horiz=ST.playerCount===3;
+var grid=ST.playerCount===2?“1fr 1fr”:ST.playerCount===3?“1fr”:“1fr 1fr”;
+var html=’’;
 
-const tabBtn=(id,label)=>html`<button onClick=${()=>setTab(id)} style=${{padding:"8px 14px",borderRadius:8,border:`1px solid ${tab===id?G.gold:G.border}`,background:tab===id?`${G.gold}18`:G.surface,color:tab===id?G.gold:G.textDim,fontFamily:FS,fontSize:13,fontWeight:tab===id?700:400,cursor:"pointer",whiteSpace:"nowrap",flexShrink:0}}>${label}</button>`;
+html+=’<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">’+
+‘<button data-a=“hole-prev” style=“width:36px;height:36px;border-radius:18px;border:1px solid ‘+G.bdr2+’;background:’+G.surf+’;color:’+(ch===0?G.muted:G.gold)+’;cursor:’+(ch===0?“not-allowed”:“pointer”)+’;font-size:18px;padding:0;flex-shrink:0;”>‹</button>’+
+‘<div style="flex:1;text-align:center;">’+
+‘<div style="font-size:9px;color:'+G.muted+';letter-spacing:0.25em;">HOLE</div>’+
+‘<div style="font-size:22px;font-weight:700;color:'+G.gold+';font-family:Georgia,serif;line-height:1.05;">’+(ch+1)+’<span style="font-size:12px;color:'+G.muted+';font-weight:400;"> / ‘+HOLES+’</span></div>’+
+‘</div>’+
+‘<button data-a="go-sb" style="width:36px;height:36px;border-radius:18px;border:1px solid '+G.bdr2+';background:'+G.surf+';color:'+G.dim+';cursor:pointer;font-size:14px;padding:0;">📋</button>’+
+‘<button data-a="go-result" style="width:36px;height:36px;border-radius:18px;border:1px solid '+G.bdr2+';background:'+G.surf+';color:'+G.dim+';cursor:pointer;font-size:14px;padding:0;">🏁</button>’+
+‘<button data-a=“hole-next” style=“width:36px;height:36px;border-radius:18px;border:1px solid ‘+G.bdr2+’;background:’+G.surf+’;color:’+(ch===HOLES-1?G.muted:G.gold)+’;cursor:’+(ch===HOLES-1?“not-allowed”:“pointer”)+’;font-size:18px;padding:0;flex-shrink:0;”>›</button>’+
+‘</div>’;
 
-return html`<div> <div style=${{display:"flex",gap:4,marginBottom:10,overflowX:"auto",paddingBottom:4}}> ${tabBtn("all","Σ 合計")} ${enabled.map(g=>tabBtn(g.id,g.name))} </div> ${!isAll&&html`<div style=${{display:“flex”,gap:4,marginBottom:10}}>
-${[{id:“pts”,label:“点数表示”},{id:“yen”,label:“金額表示”}].map(v=>html`<button onClick=${()=>setView(v.id)} style=${{flex:1,padding:"7px 0",borderRadius:6,fontFamily:FS,fontSize:12,cursor:"pointer",border:`1px solid ${view===v.id?G.gold:G.border}`,background:view===v.id?`${G.gold}18`:"transparent",color:view===v.id?G.gold:G.textDim,fontWeight:view===v.id?700:400}}>${v.label}</button>`)}
-</div>`} <${Card} style=${{padding:0,overflow:"hidden"}}> <div style=${{display:"flex",background:G.surface2,borderBottom:`1px solid ${G.border2}`,padding:"10px 0",fontFamily:FS,fontSize:11,color:G.muted}}> <div style=${{width:cw,textAlign:"center"}}>H</div> ${pids.map(p=>html`<div style=${{width:cw,textAlign:“center”,color:PALETTE[p],fontWeight:700,overflow:“hidden”,textOverflow:“ellipsis”,whiteSpace:“nowrap”,padding:“0 2px”}}>${names[p].slice(0,4)}</div>`)} </div> ${Array.from({length:HOLES},(_,h)=>{ const has=isAll?enabled.some(g=>pids.some(p=>typeof scores[g.id]?.[h]?.[p]==="number")):pids.some(p=>typeof scores[game.id]?.[h]?.[p]==="number"); const yens=!isAll&&view==="yen"?calcHoleYens(scores,game.id,h,game.rate,pc):null; return html`<button onClick=${()=>{jumpTo(h);onBack();}} style=${{display:“flex”,width:“100%”,background:h===st.currentHole?`${G.gold}10`:“transparent”,borderBottom:`1px solid ${G.border}`,padding:“9px 0”,cursor:“pointer”,border:“none”}}>
-<div style=${{width:cw,textAlign:“center”,fontSize:13,color:has?G.gold:G.muted,fontFamily:FN,fontWeight:700}}>${h+1}</div>
-${pids.map(p=>{
-if(isAll){const v=sumYenH(h,p);return html`<div style=${{width:cw,textAlign:"center",fontSize:11,color:v>0?G.green:v<0?G.red:G.muted,fontFamily:FN,fontWeight:v!==0?700:400}}>${has?fmtYen(v):"−"}</div>`;}
-if(view===“pts”){const v=scores[game.id]?.[h]?.[p];const hv=typeof v===“number”;return html`<div style=${{width:cw,textAlign:"center",fontSize:14,color:!hv?G.muted:ptColor(v),fontFamily:FN,fontWeight:hv&&v!==0?700:400}}>${hv?fmtPts(v):"−"}</div>`;}
-const v=yens[p];return html`<div style=${{width:cw,textAlign:"center",fontSize:11,color:v>0?G.green:v<0?G.red:G.muted,fontFamily:FN,fontWeight:v!==0?700:400}}>${has?fmtYen(v):"−"}</div>`;
-})}
-</button>`; })} <div style=${{display:"flex",background:G.surface2,padding:"12px 0",borderTop:`2px solid ${G.gold}`}}> <div style=${{width:cw,textAlign:"center",fontSize:11,color:G.gold,fontFamily:FS,fontWeight:700}}>計</div> ${pids.map(p=>{ if(isAll){const t=sumYenTot(p);return html`<div style=${{width:cw,textAlign:“center”}}><div style=${{fontSize:13,fontWeight:700,color:t>0?G.green:t<0?G.red:G.muted,fontFamily:FN}}>${fmtYenFull(t)}</div></div>`;} const tp=calcGamePts(scores,game.id,p),ty=calcGameYen(scores,game.id,game.rate,p,pc); return html`<div style=${{width:cw,textAlign:“center”}}>
-<div style=${{fontSize:12,color:ptColor(tp),fontFamily:FN,fontWeight:700}}>${fmtPts(tp)}pt</div>
-<div style=${{fontSize:10,color:ty>0?G.green:ty<0?G.red:G.muted,fontFamily:FN,marginTop:2}}>${fmtYenFull(ty)}</div>
-</div>`; })} </div> <//> ${isAll&&html`<${Card}>
-<${Lbl}>ゲーム別 通算内訳<//>
-${enabled.map(g=>html`<div style=${{display:"flex",padding:"6px 0",borderBottom:`1px solid ${G.border}`,alignItems:"center"}}> <div style=${{width:cw,fontSize:11,color:G.gold,fontFamily:FS,fontWeight:700,paddingLeft:4,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>${g.name}</div> ${pids.map(p=>{const v=calcGameYen(scores,g.id,g.rate,p,pc);return html`<div style=${{width:cw,textAlign:“center”,fontSize:11,color:v>0?G.green:v<0?G.red:G.muted,fontFamily:FN,fontWeight:v!==0?700:400}}>${fmtYen(v)}</div>`;})} </div>`)}
-<//>` }
-<div style=${{fontSize:10,color:G.muted,textAlign:“center”,margin:“8px 0 12px”}}>※ 行タップで該当ホール編集へ</div>
-<${Btn} variant=“ghost” onClick=${onBack}>← プレー画面に戻る<//>
+html+=’<div style="display:flex;gap:2px;margin-bottom:12px;">’;
+for(var i=0;i<HOLES;i++){
+var has=eg.some(function(g){return ps.some(function(p){return typeof((ST.scores[g.id]||{})[i]||{})[p]===“number”;});});
+html+=’<button data-a=“hole-’+i+’” style=“flex:1;height:18px;border-radius:3px;border:none;cursor:pointer;background:’+(i===ch?G.gold:has?G.gold+‘80’:G.bdr)+’;color:’+(i===ch?”#0a1109”:G.muted)+’;font-size:9px;font-weight:700;font-family:Georgia,serif;padding:0;”>’+(i+1)+’</button>’;
+}
+html+=’</div>’;
 
-  </div>`;
+html+=’<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:10px;padding:8px;background:'+G.surf2+';border-radius:10px;border:1px solid '+G.bdr+';">’;
+ps.forEach(function(p){
+var v=tots[p];
+html+=’<div style="display:flex;align-items:center;gap:6px;padding:2px 4px;min-width:0;">’+
+‘<div style="width:6px;height:6px;border-radius:3px;background:'+PAL[p]+';flex-shrink:0;"></div>’+
+‘<div style="font-size:11px;color:'+G.text+';overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">’+ns[p]+’</div>’+
+‘<div style="font-size:12px;font-weight:700;color:'+(v>0?G.green:v<0?G.red:G.muted)+';font-family:Georgia,serif;flex-shrink:0;">’+fy(v)+’</div>’+
+‘</div>’;
+});
+html+=’</div>’;
+
+html+=’<div style="display:grid;grid-template-columns:'+grid+';gap:6px;">’;
+ps.forEach(function(p){
+var inner=’’;
+if(horiz){
+inner=’<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;">’+
+‘<div style="display:flex;align-items:center;gap:6px;width:90px;flex-shrink:0;padding-right:8px;border-right:1px solid '+G.bdr+';">’+
+‘<div style="width:8px;height:8px;border-radius:4px;background:'+PAL[p]+';flex-shrink:0;"></div>’+
+‘<div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">’+ns[p]+’</div>’+
+‘</div>’+
+‘<div style="flex:1;">’+eg.map(function(g){return cmpInp(sh(g.name),((ST.scores[g.id]||{})[ch]||{})[p]||0,‘inc-’+g.id+’-’+p,‘dec-’+g.id+’-’+p,‘rst-’+g.id+’-’+p);}).join(’’)+’</div>’+
+‘</div>’;
+}else{
+inner=’<div style="padding:10px 10px 6px;">’+
+‘<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid '+G.bdr+';">’+
+‘<div style="width:8px;height:8px;border-radius:4px;background:'+PAL[p]+';flex-shrink:0;"></div>’+
+‘<div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">’+ns[p]+’</div>’+
+‘</div>’+
+eg.map(function(g){return cmpInp(sh(g.name),((ST.scores[g.id]||{})[ch]||{})[p]||0,‘inc-’+g.id+’-’+p,‘dec-’+g.id+’-’+p,‘rst-’+g.id+’-’+p);}).join(’’)+
+‘</div>’;
+}
+html+=’<div style="background:'+G.surf+';border:1px solid '+G.bdr+';border-radius:10px;">’+inner+’</div>’;
+});
+html+=’</div>’;
+html+=’<div style="font-size:10px;color:'+G.muted+';text-align:center;margin-top:10px;">※ 数字タップで0リセット ・ 📋スコアボード ・ 🏁集計</div>’;
+return html;
 }
 
-// ── RESULT ──
-function ResultScreen({st,onBack,onReset}){
-const{playerCount:pc,playerNames,games,scores}=st;
-const pids=Array.from({length:pc},(_,i)=>i);
-const names=playerNames.map((n,i)=>n||`P${i+1}`);
-const enabled=games.filter(g=>g.enabled);
-const grand=pids.map(p=>calcGrand(scores,games,p,pc));
-const ranked=[…pids].sort((a,b)=>grand[b]-grand[a]);
-const settlements=[];
-const deb=pids.map(p=>({p,amt:grand[p]<0?-grand[p]:0})).filter(d=>d.amt>0);
-const cre=pids.map(p=>({p,amt:grand[p]>0?grand[p]:0})).filter(c=>c.amt>0);
-let di=0,ci=0;
-while(di<deb.length&&ci<cre.length){const pay=Math.min(deb[di].amt,cre[ci].amt);if(pay>0)settlements.push({from:deb[di].p,to:cre[ci].p,amt:pay});deb[di].amt-=pay;cre[ci].amt-=pay;if(deb[di].amt<=0)di++;if(cre[ci].amt<=0)ci++;}
+function sbHTML(){
+var ps=pids(),ns=names(),eg=enabled();
+var tab=ST.sbTab,view=ST.sbView,isAll=tab===“all”;
+var game=isAll?null:eg.filter(function(g){return g.id===tab;})[0]||eg[0];
+var cw=(100/(ST.playerCount+1))+”%”;
+function sumYenH(h,p){return eg.reduce(function(a,g){return a+holeYens(g.id,h,g.rate)[p];},0);}
+function sumYenTot(p){return eg.reduce(function(a,g){return a+gameYen(g.id,g.rate,p);},0);}
 
-return html`<div> <div style=${{textAlign:"center",marginBottom:18}}> <div style=${{fontSize:44,marginBottom:8}}>🏁</div> <h2 style=${{fontSize:22,color:G.gold,margin:0,letterSpacing:"0.15em",fontFamily:FS}}>最終結果</h2> <div style=${{width:50,height:1,background:G.gold,margin:"10px auto",opacity:0.5}}></div> </div> <${Card}> <${Lbl}>順位<//> ${ranked.map((pid,i)=>html`<div style=${{display:“flex”,alignItems:“center”,gap:10,padding:“12px 0”,borderBottom:i<ranked.length-1?`1px solid ${G.border}`:“none”}}>
-<span style=${{fontSize:22,width:36,textAlign:“center”}}>${[“🥇”,“🥈”,“🥉”,“4️⃣”][i]}</span>
-<div style=${{width:10,height:10,borderRadius:5,background:PALETTE[pid],flexShrink:0}}></div>
-<span style=${{flex:1,fontSize:15,fontWeight:i===0?700:500,color:G.text,fontFamily:FS}}>${names[pid]}</span>
-<span style=${{fontSize:20,fontWeight:700,color:grand[pid]>0?G.green:grand[pid]<0?G.red:G.muted,fontFamily:FN}}>${fmtYenFull(grand[pid])}</span>
-</div>`)} <//> <${Card}> <${Lbl}>ゲーム別内訳<//> ${enabled.map(g=>html`<div style=${{padding:“10px 0”,borderBottom:`1px solid ${G.border}`}}>
-<div style=${{fontSize:12,color:G.gold,fontFamily:FS,fontWeight:700,marginBottom:6}}>${g.name} <span style=${{color:G.muted,fontWeight:400,fontSize:10}}>レート¥${g.rate}</span></div>
-<div style=${{display:“flex”,gap:6}}>
-${pids.map(p=>{const v=calcGameYen(scores,g.id,g.rate,p,pc);return html`<div style=${{flex:1,textAlign:"center",padding:"6px 4px",borderRadius:6,background:G.bg,border:`1px solid ${G.border}`}}> <div style=${{fontSize:10,color:PALETTE[p],fontFamily:FS,marginBottom:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>${names[p].slice(0,5)}</div> <div style=${{fontSize:12,fontWeight:700,color:v>0?G.green:v<0?G.red:G.muted,fontFamily:FN}}>${fmtYenFull(v)}</div> </div>`;})}
-</div>
-</div>`)} <//> ${settlements.length>0&&html`<${Card}>
-<${Lbl}>💴 精算<//>
-${settlements.map((s,i)=>html`<div style=${{display:"flex",alignItems:"center",gap:8,padding:"12px 0",fontSize:14,borderBottom:i<settlements.length-1?`1px solid ${G.border}`:"none",fontFamily:FS}}> <span style=${{color:G.red,fontWeight:600}}>${names[s.from]}</span> <span style=${{color:G.muted,fontSize:18}}>→</span> <span style=${{color:G.green,fontWeight:600}}>${names[s.to]}</span> <span style=${{marginLeft:"auto",fontWeight:700,color:G.gold,fontSize:17,fontFamily:FN}}>¥${s.amt.toLocaleString()}</span> </div>`)}
-<//>` }
-<div style=${{display:“flex”,gap:8,marginTop:8}}>
-<${Btn} variant=“ghost” onClick=${onBack} style=${{flex:1,fontSize:12}}>← プレーに戻る<//>
-<${Btn} variant=“secondary” onClick=${onReset} style=${{flex:1,fontSize:12}}>🔄 新規ゲーム<//>
-</div>
+var html=’<div style="display:flex;gap:4px;margin-bottom:10px;overflow-x:auto;padding-bottom:4px;">’+
+‘<button data-a="sb-all" style="padding:8px 14px;border-radius:8px;border:1px solid '+(isAll?G.gold:G.bdr)+';background:'+(isAll?G.gold+'28':G.surf)+';color:'+(isAll?G.gold:G.dim)+';font-size:13px;font-weight:'+(isAll?700:400)+';cursor:pointer;white-space:nowrap;flex-shrink:0;">Σ 合計</button>’+
+eg.map(function(g){var sel=g.id===tab;return’<button data-a="sb-'+g.id+'" style="padding:8px 14px;border-radius:8px;border:1px solid '+(sel?G.gold:G.bdr)+';background:'+(sel?G.gold+'28':G.surf)+';color:'+(sel?G.gold:G.dim)+';font-size:13px;font-weight:'+(sel?700:400)+';cursor:pointer;white-space:nowrap;flex-shrink:0;">’+g.name+’</button>’;}).join(’’)+
+‘</div>’;
 
-  </div>`;
+if(!isAll){
+html+=’<div style="display:flex;gap:4px;margin-bottom:10px;">’;
+[“pts”,“yen”].forEach(function(v){
+html+=’<button data-a="sbv-'+v+'" style="flex:1;padding:7px 0;border-radius:6px;font-size:12px;cursor:pointer;border:1px solid '+(view===v?G.gold:G.bdr)+';background:'+(view===v?G.gold+'28':'transparent')+';color:'+(view===v?G.gold:G.dim)+';font-weight:'+(view===v?700:400)+';">’+(v===“pts”?“点数表示”:“金額表示”)+’</button>’;
+});
+html+=’</div>’;
 }
 
-// ── ROOT ──
-const INIT_GAMES=[
-{id:“olympic”,name:“オリンピック”,enabled:true,rate:100,isCustom:false},
-{id:“vegas”,name:“ラスベガス”,enabled:false,rate:100,isCustom:false},
-{id:“custom1”,name:””,enabled:false,rate:100,isCustom:true},
-{id:“custom2”,name:””,enabled:false,rate:100,isCustom:true},
-{id:“custom3”,name:””,enabled:false,rate:100,isCustom:true},
-];
+var tbl=’<div style="display:flex;background:'+G.surf2+';border-bottom:1px solid '+G.bdr2+';padding:10px 0;font-size:11px;color:'+G.muted+';">’+
+‘<div style="width:'+cw+';text-align:center;">H</div>’+
+ps.map(function(p){return’<div style="width:'+cw+';text-align:center;color:'+PAL[p]+';font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">’+ns[p].slice(0,4)+’</div>’;}).join(’’)+
+‘</div>’;
 
-function App(){
-const[phase,setPhase]=useState(“home”);
-const[st,setSt]=useState({playerCount:4,playerNames:[””,””,””,””],games:INIT_GAMES,scores:{},currentHole:0});
-const reset=()=>{setSt(s=>({…s,scores:{},currentHole:0}));setPhase(“home”);};
-const labels={home:“HOME”,setup:“SETUP”,play:`HOLE ${st.currentHole+1}`,scoreboard:“SCOREBOARD”,result:“FINAL”};
-
-return html`<div style=${{minHeight:"100vh",background:`radial-gradient(ellipse at top,#142019 0%,${G.bg} 70%)`,color:G.text,fontFamily:FS,maxWidth:440,margin:"0 auto",paddingBottom:20}}> ${phase!=="home"&&html`<div style=${{padding:“12px 16px”,borderBottom:`1px solid ${G.border}`,display:“flex”,alignItems:“center”,gap:12,position:“sticky”,top:0,background:`${G.bg}f5`,backdropFilter:“blur(10px)”,WebkitBackdropFilter:“blur(10px)”,zIndex:10}}>
-<button onClick=${()=>setPhase(“home”)} style=${{background:“none”,border:“none”,color:G.gold,fontSize:22,cursor:“pointer”,padding:0,lineHeight:1}}>⛳</button>
-<div style=${{flex:1}}>
-<div style=${{fontSize:13,fontWeight:700,color:G.gold,letterSpacing:“0.1em”,fontFamily:FS}}>GOLF POINTS</div>
-<div style=${{fontSize:9,color:G.muted,letterSpacing:“0.25em”,textTransform:“uppercase”}}>${labels[phase]}</div>
-</div>
-</div>`} <div style=${{padding:phase==="home"?"0":"12px 12px 0"}}> ${phase==="home"&&html`<${HomeScreen} onStart=${()=>setPhase(“setup”)}/>`} ${phase==="setup"&&html`<${SetupScreen} st=${st} setSt=${setSt} onNext=${()=>setPhase(“play”)} onBack=${()=>setPhase(“home”)}/>`} ${phase==="play"&&html`<${PlayScreen} st=${st} setSt=${setSt} onScoreboard=${()=>setPhase(“scoreboard”)} onResult=${()=>setPhase(“result”)}/>`} ${phase==="scoreboard"&&html`<${ScoreboardScreen} st=${st} setSt=${setSt} onBack=${()=>setPhase(“play”)}/>`} ${phase==="result"&&html`<${ResultScreen} st=${st} onBack=${()=>setPhase(“play”)} onReset=${reset}/>`}
-</div>
-
-  </div>`;
+for(var h=0;h<HOLES;h++){
+var has=isAll?eg.some(function(g){return ps.some(function(p){return typeof((ST.scores[g.id]||{})[h]||{})[p]===“number”;});}):ps.some(function(p){return typeof((ST.scores[game.id]||{})[h]||{})[p]===“number”;});
+var yens=(!isAll&&view===“yen”)?holeYens(game.id,h,game.rate):null;
+tbl+=’<button data-a="sb-hole-'+h+'" style="display:flex;width:100%;background:'+(h===ST.hole?G.gold+'18':'transparent')+';border-bottom:1px solid '+G.bdr+';padding:9px 0;cursor:pointer;border-left:none;border-right:none;border-top:none;">’+
+‘<div style="width:'+cw+';text-align:center;font-size:13px;color:'+(has?G.gold:G.muted)+';font-family:Georgia,serif;font-weight:700;">’+(h+1)+’</div>’+
+(function(){return ps.map(function(p){
+if(isAll){var v=sumYenH(h,p);return’<div style="width:'+cw+';text-align:center;font-size:11px;color:'+(v>0?G.green:v<0?G.red:G.muted)+';font-family:Georgia,serif;font-weight:'+(v!==0?700:400)+';">’+(has?fy(v):“−”)+’</div>’;}
+if(view===“pts”){var val=((ST.scores[game.id]||{})[h]||{})[p];var hv=typeof val===“number”;return’<div style="width:'+cw+';text-align:center;font-size:14px;color:'+(!hv?G.muted:pcol(val))+';font-family:Georgia,serif;font-weight:'+(hv&&val!==0?700:400)+';">’+(hv?fp(val):“−”)+’</div>’;}
+var yv=yens[p];return’<div style="width:'+cw+';text-align:center;font-size:11px;color:'+(yv>0?G.green:yv<0?G.red:G.muted)+';font-family:Georgia,serif;font-weight:'+(yv!==0?700:400)+';">’+(has?fy(yv):“−”)+’</div>’;
+}).join(’’);})()+
+‘</button>’;
 }
 
-render(html`<${App}/>`,document.getElementById(“root”));
+tbl+=’<div style="display:flex;background:'+G.surf2+';padding:12px 0;border-top:2px solid '+G.gold+';">’+
+‘<div style="width:'+cw+';text-align:center;font-size:11px;color:'+G.gold+';font-weight:700;">計</div>’+
+ps.map(function(p){
+if(isAll){var t=sumYenTot(p);return’<div style="width:'+cw+';text-align:center;"><div style="font-size:13px;font-weight:700;color:'+(t>0?G.green:t<0?G.red:G.muted)+';font-family:Georgia,serif;">’+fyf(t)+’</div></div>’;}
+var tp=gamePts(game.id,p),ty=gameYen(game.id,game.rate,p);
+return’<div style="width:'+cw+';text-align:center;"><div style="font-size:12px;color:'+pcol(tp)+';font-family:Georgia,serif;font-weight:700;">’+fp(tp)+‘pt</div><div style="font-size:10px;color:'+(ty>0?G.green:ty<0?G.red:G.muted)+';font-family:Georgia,serif;margin-top:2px;">’+fyf(ty)+’</div></div>’;
+}).join(’’)+
+‘</div>’;
+
+html+=’<div style="background:'+G.surf+';border:1px solid '+G.bdr+';border-radius:14px;overflow:hidden;margin-bottom:12px;">’+tbl+’</div>’;
+
+if(isAll){
+var inner=lbl(“ゲーム別 通算内訳”);
+eg.forEach(function(g){
+inner+=’<div style="display:flex;padding:6px 0;border-bottom:1px solid '+G.bdr+';align-items:center;">’+
+‘<div style="width:'+cw+';font-size:11px;color:'+G.gold+';font-weight:700;padding-left:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">’+g.name+’</div>’+
+ps.map(function(p){var v=gameYen(g.id,g.rate,p);return’<div style="width:'+cw+';text-align:center;font-size:11px;color:'+(v>0?G.green:v<0?G.red:G.muted)+';font-family:Georgia,serif;font-weight:'+(v!==0?700:400)+';">’+fy(v)+’</div>’;}).join(’’)+
+‘</div>’;
+});
+html+=card(inner);
+}
+
+html+=’<div style="font-size:10px;color:'+G.muted+';text-align:center;margin:8px 0 12px;">※ 行タップで該当ホール編集へ</div>’;
+html+=bigBtn(“← プレー画面に戻る”,“go-play-back”,“ghost”);
+return html;
+}
+
+function resultHTML(){
+var ps=pids(),ns=names(),eg=enabled();
+var gr=ps.map(function(p){return grand(p);});
+var ranked=ps.slice().sort(function(a,b){return gr[b]-gr[a];});
+var sett=[],deb=ps.map(function(p){return{p:p,amt:gr[p]<0?-gr[p]:0};}).filter(function(d){return d.amt>0;});
+var cre=ps.map(function(p){return{p:p,amt:gr[p]>0?gr[p]:0};}).filter(function(c){return c.amt>0;});
+var di=0,ci=0;
+while(di<deb.length&&ci<cre.length){var pay=Math.min(deb[di].amt,cre[ci].amt);if(pay>0)sett.push({from:deb[di].p,to:cre[ci].p,amt:pay});deb[di].amt-=pay;cre[ci].amt-=pay;if(deb[di].amt<=0)di++;if(cre[ci].amt<=0)ci++;}
+
+var html=’<div style="text-align:center;margin-bottom:18px;"><div style="font-size:44px;margin-bottom:8px;">🏁</div><h2 style="font-size:22px;color:'+G.gold+';margin:0;letter-spacing:0.15em;">最終結果</h2><div style="width:50px;height:1px;background:'+G.gold+';margin:10px auto;opacity:0.5;"></div></div>’;
+
+var ri=lbl(“順位”);
+ranked.forEach(function(pid,i){
+ri+=’<div style=“display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:’+(i<ranked.length-1?“1px solid “+G.bdr:“none”)+’;”>’+
+‘<span style="font-size:22px;width:36px;text-align:center;">’+[“🥇”,“🥈”,“🥉”,“4️⃣”][i]+’</span>’+
+‘<div style="width:10px;height:10px;border-radius:5px;background:'+PAL[pid]+';flex-shrink:0;"></div>’+
+‘<span style="flex:1;font-size:15px;font-weight:'+(i===0?700:500)+';color:'+G.text+';">’+ns[pid]+’</span>’+
+‘<span style="font-size:20px;font-weight:700;color:'+(gr[pid]>0?G.green:gr[pid]<0?G.red:G.muted)+';font-family:Georgia,serif;">’+fyf(gr[pid])+’</span>’+
+‘</div>’;
+});
+html+=card(ri);
+
+var bi=lbl(“ゲーム別内訳”);
+eg.forEach(function(g){
+bi+=’<div style="padding:10px 0;border-bottom:1px solid '+G.bdr+';">’+
+‘<div style="font-size:12px;color:'+G.gold+';font-weight:700;margin-bottom:6px;">’+g.name+’ <span style="color:'+G.muted+';font-weight:400;font-size:10px;">レート¥’+g.rate+’</span></div>’+
+‘<div style="display:flex;gap:6px;">’+ps.map(function(p){var v=gameYen(g.id,g.rate,p);return’<div style="flex:1;text-align:center;padding:6px 4px;border-radius:6px;background:'+G.bg+';border:1px solid '+G.bdr+';">’+
+‘<div style="font-size:10px;color:'+PAL[p]+';margin-bottom:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">’+ns[p].slice(0,5)+’</div>’+
+‘<div style="font-size:12px;font-weight:700;color:'+(v>0?G.green:v<0?G.red:G.muted)+';font-family:Georgia,serif;">’+fyf(v)+’</div>’+
+‘</div>’;}).join(’’)+’</div>’+
+‘</div>’;
+});
+html+=card(bi);
+
+if(sett.length>0){
+var si=lbl(“💴 精算”);
+sett.forEach(function(s,i){
+si+=’<div style=“display:flex;align-items:center;gap:8px;padding:12px 0;border-bottom:’+(i<sett.length-1?“1px solid “+G.bdr:“none”)+’;”>’+
+‘<span style="color:'+G.red+';font-weight:600;">’+ns[s.from]+’</span>’+
+‘<span style="color:'+G.muted+';font-size:18px;">→</span>’+
+‘<span style="color:'+G.green+';font-weight:600;">’+ns[s.to]+’</span>’+
+‘<span style="margin-left:auto;font-weight:700;color:'+G.gold+';font-size:17px;font-family:Georgia,serif;">¥’+s.amt.toLocaleString()+’</span>’+
+‘</div>’;
+});
+html+=card(si);
+}
+
+html+=’<div style="display:flex;gap:8px;margin-top:8px;"><div style="flex:1;">’+bigBtn(“← プレーに戻る”,“go-play-back2”,“ghost”)+’</div><div style="flex:1;">’+bigBtn(“🔄 新規ゲーム”,“go-reset”,“sec”)+’</div></div>’;
+return html;
+}
+
+// RENDER
+function render(){
+var app=document.getElementById(“app”);
+var ph=ST.phase;
+var hdr=””,body=””;
+if(ph!==“home”){
+var lbs={setup:“SETUP”,play:“HOLE “+(ST.hole+1),scoreboard:“SCOREBOARD”,result:“FINAL”};
+hdr=’<div class="hdr">’+
+‘<button data-a="go-home" style="background:none;border:none;color:'+G.gold+';font-size:22px;cursor:pointer;padding:0;line-height:1;">⛳</button>’+
+‘<div style="flex:1;"><div style="font-size:13px;font-weight:700;color:'+G.gold+';letter-spacing:0.1em;">GOLF POINTS</div><div style="font-size:9px;color:'+G.muted+';letter-spacing:0.25em;text-transform:uppercase;">’+(lbs[ph]||””)+’</div></div>’+
+‘</div>’;
+}
+if(ph===“home”)body=’<div>’+homeHTML()+’</div>’;
+else if(ph===“setup”)body=’<div class="scr">’+setupHTML()+’</div>’;
+else if(ph===“play”)body=’<div class="scr">’+playHTML()+’</div>’;
+else if(ph===“scoreboard”)body=’<div class="scr">’+sbHTML()+’</div>’;
+else if(ph===“result”)body=’<div class="scr">’+resultHTML()+’</div>’;
+app.innerHTML=hdr+body;
+}
+
+// EVENTS
+document.getElementById(“app”).addEventListener(“click”,function(e){
+var el=e.target.closest(”[data-a]”);
+if(!el)return;
+var a=el.getAttribute(“data-a”);
+if(a===“go-home”){setState({phase:“home”});return;}
+if(a===“go-setup”){setState({phase:“setup”});return;}
+if(a===“go-play”){setState({phase:“play”});return;}
+if(a===“go-sb”){setState({phase:“scoreboard”});return;}
+if(a===“go-result”){setState({phase:“result”});return;}
+if(a===“go-play-back”||a===“go-play-back2”){setState({phase:“play”});return;}
+if(a===“go-reset”){setState({phase:“home”,scores:{},hole:0});return;}
+if(a===“noop”)return;
+if(a.startsWith(“pc-”)){setState({playerCount:+a.slice(3)});return;}
+if(a.startsWith(“gtog-”)){
+var idx=+a.slice(5);
+setState(function(s){var g=s.games.slice();g[idx]=Object.assign({},g[idx],{enabled:!g[idx].enabled});return{games:g};});
+return;
+}
+if(a.startsWith(“rate-”)){
+var parts=a.split(”-”);
+setState(function(s){var g=s.games.slice();g[+parts[1]]=Object.assign({},g[+parts[1]],{rate:+parts[2]});return{games:g};});
+return;
+}
+if(a===“hole-prev”){setState(function(s){return{hole:Math.max(0,s.hole-1)};});return;}
+if(a===“hole-next”){setState(function(s){return{hole:Math.min(HOLES-1,s.hole+1)};});return;}
+if(a.startsWith(“hole-”)&&!a.startsWith(“hole-prev”)&&!a.startsWith(“hole-next”)){setState({hole:+a.slice(5)});return;}
+if(a.startsWith(“inc-”)||a.startsWith(“dec-”)||a.startsWith(“rst-”)){
+var op=a.slice(0,3),rest=a.slice(4).split(”-”),p=+rest.pop(),gid=rest.join(”-”),ch=ST.hole;
+setState(function(s){
+var sc=Object.assign({},s.scores);
+sc[gid]=Object.assign({},sc[gid]||{});
+sc[gid][ch]=Object.assign({},sc[gid][ch]||{});
+var cur=sc[gid][ch][p]||0;
+sc[gid][ch][p]=op===“inc”?Math.min(PT_MAX,cur+1):op===“dec”?Math.max(PT_MIN,cur-1):0;
+return{scores:sc};
+});
+return;
+}
+if(a===“sb-all”){setState({sbTab:“all”,sbView:“yen”});return;}
+if(a.startsWith(“sb-”)&&!a.startsWith(“sb-hole-”)&&!a.startsWith(“sbv-”)){setState({sbTab:a.slice(3)});return;}
+if(a.startsWith(“sbv-”)){setState({sbView:a.slice(4)});return;}
+if(a.startsWith(“sb-hole-”)){setState({phase:“play”,hole:+a.slice(8)});return;}
+});
+
+document.getElementById(“app”).addEventListener(“input”,function(e){
+var inp=e.target,a=inp.getAttribute(“data-a”);
+if(!a)return;
+if(a.startsWith(“name-”)){ST.playerNames[+a.slice(5)]=inp.value;return;}
+if(a.startsWith(“gname-”)){ST.games[+a.slice(6)]=Object.assign({},ST.games[+a.slice(6)],{name:inp.value});return;}
+});
+
+render();
 </script>
 
 </body>
