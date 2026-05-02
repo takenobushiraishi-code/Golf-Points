@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Golf Points" />
+  <meta name="theme-color" content="#0a1109" />
+  <title>GOLF POINTS</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; background: #0a1109; overscroll-behavior: none; }
+    body { -webkit-text-size-adjust: 100%; }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useMemo } = React;
+
+const HOLES = 18;
+const PT_MIN = -100;
+const PT_MAX = 100;
+const RATES = [50, 100, 200, 300, 500, 1000];
+
+const G = {
+bg: “#0a1109”, surface: “#131c16”, surface2: “#1c2820”,
+border: “#243029”, border2: “#324036”,
+gold: “#d4af6e”, goldL: “#ecd0a0”, goldD: “#9a7a3a”,
+green: “#7ed3a4”, red: “#ed8888”, blue: “#82b3ea”,
+amber: “#e8b87e”, purple: “#c89eea”,
+text: “#e8ebe9”, textDim: “#a0aea6”, muted: “#5a6b62”,
+};
+const PALETTE = [G.gold, G.green, G.blue, G.amber, G.purple];
+const F_SERIF = “‘Hiragino Mincho ProN’,‘Yu Mincho’,Georgia,serif”;
+const F_NUM = “Georgia,‘Times New Roman’,serif”;
+
+const fmtYen = (v) => {
+if (v === 0) return “±¥0”;
+if (Math.abs(v) >= 10000) {
+const k = (v / 1000).toFixed(1).replace(/.0$/, “”);
+return (v > 0 ? “+” : “−”) + “¥” + Math.abs(parseFloat(k)) + “k”;
+}
+return (v > 0 ? “+” : “−”) + “¥” + Math.abs(v).toLocaleString();
+};
+const fmtYenFull = (v) => {
+if (v === 0) return “±¥0”;
+return (v > 0 ? “+” : “−”) + “¥” + Math.abs(v).toLocaleString();
+};
+const fmtPts = (v) => (v > 0 ? `+${v}` : `${v}`);
+const ptColor = (v) => (v > 0 ? G.green : v < 0 ? G.red : G.textDim);
+const shortLabel = (name) => {
+if (!name) return “”;
+return name.length <= 3 ? name : name.slice(0, 3);
+};
+
+function calcHoleYenForAll(scores, gameId, hole, rate, playerCount) {
+const pts = [];
+for (let p = 0; p < playerCount; p++) pts.push(scores[gameId]?.[hole]?.[p] ?? 0);
+const sum = pts.reduce((a, b) => a + b, 0);
+const avg = sum / playerCount;
+const yens = pts.map((p) => Math.round((p - avg) * rate * playerCount));
+const total = yens.reduce((a, b) => a + b, 0);
+if (total !== 0 && yens.length > 0) {
+let maxIdx = 0;
+for (let i = 1; i < yens.length; i++) {
+if (Math.abs(yens[i]) > Math.abs(yens[maxIdx])) maxIdx = i;
+}
+yens[maxIdx] -= total;
+}
+return yens;
+}
+
+function calcGameTotalPts(scores, gameId, playerIdx) {
+const gs = scores[gameId] || {};
+let sum = 0;
+for (let h = 0; h < HOLES; h++) {
+const v = gs[h]?.[playerIdx];
+if (typeof v === “number”) sum += v;
+}
+return sum;
+}
+
+function calcGameTotalYen(scores, gameId, rate, playerIdx, playerCount) {
+let sum = 0;
+for (let h = 0; h < HOLES; h++) {
+const yens = calcHoleYenForAll(scores, gameId, h, rate, playerCount);
+sum += yens[playerIdx] || 0;
+}
+return sum;
+}
+
+function calcGrand(scores, games, playerIdx, playerCount) {
+return games.filter((g) => g.enabled)
+.reduce((s, g) => s + calcGameTotalYen(scores, g.id, g.rate, playerIdx, playerCount), 0);
+}
+
+function Btn({ children, onClick, variant = “primary”, style = {}, disabled }) {
+const base = {
+borderRadius: 10, padding: “13px 18px”, fontSize: 14, fontWeight: 600,
+letterSpacing: “0.06em”, fontFamily: F_SERIF,
+cursor: disabled ? “not-allowed” : “pointer”,
+opacity: disabled ? 0.4 : 1, border: “none”, transition: “all 0.15s ease”,
+};
+const v = {
+primary: { background: `linear-gradient(135deg,${G.goldL},${G.goldD})`, color: “#0a1109”, width: “100%”, boxShadow: `0 2px 12px ${G.gold}30` },
+secondary: { background: “transparent”, color: G.gold, border: `1px solid ${G.gold}`, width: “100%” },
+ghost: { background: “transparent”, color: G.textDim, border: `1px solid ${G.border}` },
+};
+return <button onClick={disabled ? undefined : onClick} style={{ …base, …v[variant], …style }}>{children}</button>;
+}
+
+function Card({ children, style = {} }) {
+return <div style={{ background: G.surface, border: `1px solid ${G.border}`, borderRadius: 14, padding: 16, marginBottom: 12, …style }}>{children}</div>;
+}
+
+function Lbl({ children, style = {} }) {
+return <div style={{ fontSize: 10, color: G.muted, letterSpacing: “0.25em”, textTransform: “uppercase”, marginBottom: 10, fontFamily: F_SERIF, fontWeight: 600, …style }}>{children}</div>;
+}
+
+function Toggle({ on, onChange }) {
+return (
+<button onClick={() => onChange(!on)} style={{ width: 46, height: 26, borderRadius: 13, border: “none”, background: on ? G.gold : G.border2, cursor: “pointer”, position: “relative”, transition: “background 0.2s” }}>
+<div style={{ position: “absolute”, top: 3, left: on ? 23 : 3, width: 20, height: 20, borderRadius: 10, background: “#fff”, transition: “left 0.2s”, boxShadow: “0 1px 3px rgba(0,0,0,0.3)” }} />
+</button>
+);
+}
+
+function CompactInput({ label, value, onChange }) {
+const dec = (e) => { e.stopPropagation(); onChange(Math.max(PT_MIN, value - 1)); };
+const inc = (e) => { e.stopPropagation(); onChange(Math.min(PT_MAX, value + 1)); };
+const reset = () => onChange(0);
+const c = ptColor(value);
+const btn = {
+width: 28, height: 28, borderRadius: 14, border: `1px solid ${G.border2}`,
+background: G.surface2, color: G.text, fontSize: 18, cursor: “pointer”,
+flexShrink: 0, fontWeight: 300, padding: 0,
+display: “flex”, alignItems: “center”, justifyContent: “center”,
+};
+return (
+<div style={{ display: “flex”, alignItems: “center”, gap: 4, padding: “5px 0” }}>
+<div style={{ width: 34, fontSize: 10, color: G.textDim, fontFamily: F_SERIF, letterSpacing: “0.05em”, flexShrink: 0, overflow: “hidden”, whiteSpace: “nowrap”, fontWeight: 600 }}>{label}</div>
+<button onClick={dec} style={btn}>−</button>
+<button onClick={reset} style={{ flex: 1, height: 28, fontSize: 14, fontWeight: 700, color: c, fontFamily: F_NUM, background: `${c}10`, border: `1px solid ${c}30`, borderRadius: 5, cursor: “pointer”, padding: 0 }}>{fmtPts(value)}</button>
+<button onClick={inc} style={btn}>+</button>
+</div>
+);
+}
+
+function HomeScreen({ onStart }) {
+return (
+<div style={{ padding: “60px 20px 20px”, textAlign: “center” }}>
+<div style={{ fontSize: 64, marginBottom: 16, filter: “drop-shadow(0 2px 12px rgba(212,175,110,0.3))” }}>⛳</div>
+<h1 style={{ fontSize: 32, color: G.gold, letterSpacing: “0.15em”, margin: “0 0 8px”, fontFamily: F_SERIF, fontWeight: 700 }}>GOLF POINTS</h1>
+<div style={{ width: 60, height: 1, background: G.gold, margin: “12px auto 14px”, opacity: 0.6 }} />
+<p style={{ fontSize: 11, color: G.muted, letterSpacing: “0.3em”, textTransform: “uppercase”, margin: “0 0 50px”, fontFamily: F_SERIF }}>Score Management</p>
+<div style={{ textAlign: “left”, marginBottom: 30 }}>
+{[
+{ icon: “🏅”, name: “オリンピック”, desc: “金銀銅鉄方式 (4-3-2-1pt等)” },
+{ icon: “🎰”, name: “ラスベガス”, desc: “ホール毎に点数を入力” },
+{ icon: “✦”, name: “カスタム×3”, desc: “OB・ハンデ等を自由設定” },
+].map((g) => (
+<div key={g.name} style={{ display: “flex”, alignItems: “center”, gap: 16, padding: “14px 16px”, marginBottom: 10, background: G.surface, border: `1px solid ${G.border}`, borderRadius: 12 }}>
+<span style={{ fontSize: 24, color: G.gold }}>{g.icon}</span>
+<div>
+<div style={{ fontSize: 14, fontWeight: 700, color: G.text, fontFamily: F_SERIF }}>{g.name}</div>
+<div style={{ fontSize: 11, color: G.muted, marginTop: 2 }}>{g.desc}</div>
+</div>
+</div>
+))}
+</div>
+<div style={{ background: `${G.gold}10`, border: `1px solid ${G.gold}40`, borderRadius: 10, padding: 12, marginBottom: 24, fontSize: 11, color: G.textDim, lineHeight: 1.6, fontFamily: F_SERIF, textAlign: “left” }}>
+<div style={{ color: G.gold, fontWeight: 700, marginBottom: 4 }}>💡 計算方式（ゼロサム）</div>
+金額 = (自分の点数 − 全員の平均) × レート × 人数<br/>
+合計は常に¥0になり、勝ち分＝負け分が成立します。
+</div>
+<Btn onClick={onStart}>セットアップを開始</Btn>
+</div>
+);
+}
+
+function SetupScreen({ st, setSt, onNext, onBack }) {
+const upd = (k, v) => setSt((s) => ({ …s, [k]: v }));
+const updName = (i, v) => setSt((s) => { const n = […s.playerNames]; n[i] = v; return { …s, playerNames: n }; });
+const updGame = (idx, key, val) => setSt((s) => { const g = […s.games]; g[idx] = { …g[idx], [key]: val }; return { …s, games: g }; });
+const pids = Array.from({ length: st.playerCount }, (_, i) => i);
+const enabledCount = st.games.filter((g) => g.enabled).length;
+const allGamesValid = st.games.every((g) => !g.enabled || (g.isCustom ? g.name.trim() : true));
+const namesValid = pids.every((i) => st.playerNames[i].trim());
+
+return (
+<div>
+<Card>
+<Lbl>プレイヤー人数</Lbl>
+<div style={{ display: “flex”, gap: 6 }}>
+{[2, 3, 4].map((n) => (
+<button key={n} onClick={() => upd(“playerCount”, n)} style={{ flex: 1, padding: “10px 0”, borderRadius: 8, fontFamily: F_SERIF, fontSize: 14, cursor: “pointer”, border: `1px solid ${st.playerCount === n ? G.gold : G.border}`, background: st.playerCount === n ? `${G.gold}18` : “transparent”, color: st.playerCount === n ? G.gold : G.textDim, fontWeight: st.playerCount === n ? 700 : 400 }}>{n}名</button>
+))}
+</div>
+<div style={{ marginTop: 14 }}>
+<Lbl>プレイヤー名</Lbl>
+{pids.map((i) => (
+<div key={i} style={{ display: “flex”, alignItems: “center”, gap: 10, marginBottom: 8 }}>
+<div style={{ width: 8, height: 8, borderRadius: 4, background: PALETTE[i], flexShrink: 0 }} />
+<input value={st.playerNames[i]} onChange={(e) => updName(i, e.target.value)} placeholder={`Player ${i + 1}`}
+style={{ flex: 1, background: G.bg, border: `1px solid ${G.border}`, borderRadius: 8, padding: “10px 12px”, color: G.text, fontSize: 15, fontFamily: F_SERIF, outline: “none” }} />
+</div>
+))}
+</div>
+</Card>
+
+```
+  <Card>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+      <Lbl style={{ marginBottom: 0 }}>ゲーム設定</Lbl>
+      <span style={{ fontSize: 11, color: G.muted }}>{enabledCount}件 ON</span>
+    </div>
+    <div style={{ fontSize: 11, color: G.muted, marginBottom: 14 }}>ON にしたゲームのみ点数入力画面に表示されます</div>
+    {st.games.map((g, idx) => (
+      <div key={g.id} style={{ padding: "12px", marginBottom: 8, borderRadius: 10, background: g.enabled ? G.surface2 : "transparent", border: `1px solid ${g.enabled ? G.border2 : G.border}`, transition: "all 0.2s" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: g.enabled ? 10 : 0 }}>
+          {g.isCustom ? (
+            <input value={g.name} onChange={(e) => updGame(idx, "name", e.target.value)} placeholder={`カスタム${idx - 1} (例: OB, ハンデ)`}
+              style={{ flex: 1, background: G.bg, border: `1px solid ${G.border}`, borderRadius: 6, padding: "8px 10px", color: G.text, fontSize: 14, fontFamily: F_SERIF, outline: "none" }} />
+          ) : (
+            <div style={{ flex: 1, fontSize: 15, color: g.enabled ? G.gold : G.textDim, fontFamily: F_SERIF, fontWeight: 700 }}>
+              {g.id === "olympic" ? "🏅 " : "🎰 "}{g.name}
+            </div>
+          )}
+          <Toggle on={g.enabled} onChange={(v) => updGame(idx, "enabled", v)} />
+        </div>
+        {g.enabled && (
+          <div>
+            <div style={{ fontSize: 10, color: G.muted, marginBottom: 5, letterSpacing: "0.15em" }}>RATE / POINT</div>
+            <div style={{ display: "flex", gap: 4 }}>
+              {RATES.map((r) => (
+                <button key={r} onClick={() => updGame(idx, "rate", r)} style={{ flex: 1, padding: "7px 0", borderRadius: 6, fontFamily: F_SERIF, fontSize: 11, cursor: "pointer", border: `1px solid ${g.rate === r ? G.gold : G.border}`, background: g.rate === r ? `${G.gold}18` : "transparent", color: g.rate === r ? G.gold : G.textDim, fontWeight: g.rate === r ? 700 : 400 }}>¥{r}</button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    ))}
+  </Card>
+
+  <div style={{ display: "flex", gap: 8 }}>
+    <Btn variant="ghost" onClick={onBack} style={{ flex: "0 0 80px" }}>← 戻る</Btn>
+    <Btn onClick={onNext} disabled={!namesValid || enabledCount === 0 || !allGamesValid} style={{ flex: 1 }}>ゲーム開始 ⛳</Btn>
+  </div>
+</div>
+```
+
+);
+}
+
+function PlayScreen({ st, setSt, onScoreboard, onResult }) {
+const { playerCount, playerNames, games, scores, currentHole } = st;
+const pids = Array.from({ length: playerCount }, (_, i) => i);
+const names = playerNames.map((n, i) => n || `P${i + 1}`);
+const enabled = games.filter((g) => g.enabled);
+
+const setScore = (gameId, pid, val) =>
+setSt((s) => {
+const sc = { …s.scores };
+sc[gameId] = { …(sc[gameId] || {}) };
+sc[gameId][currentHole] = { …(sc[gameId][currentHole] || {}) };
+sc[gameId][currentHole][pid] = val;
+return { …s, scores: sc };
+});
+
+const goHole = (h) => setSt((s) => ({ …s, currentHole: Math.max(0, Math.min(HOLES - 1, h)) }));
+
+const totals = useMemo(
+() => pids.map((p) => calcGrand(scores, games, p, playerCount)),
+[JSON.stringify(scores), JSON.stringify(games), playerCount]
+);
+
+const gridStyle = {
+2: { gridTemplateColumns: “1fr 1fr” },
+3: { gridTemplateColumns: “1fr” },
+4: { gridTemplateColumns: “1fr 1fr” },
+}[playerCount];
+
+const navBtn = (disabled) => ({
+width: 36, height: 36, borderRadius: 18, border: `1px solid ${G.border2}`,
+background: G.surface, color: disabled ? G.muted : G.gold,
+cursor: disabled ? “not-allowed” : “pointer”,
+fontSize: 18, padding: 0, flexShrink: 0,
+display: “flex”, alignItems: “center”, justifyContent: “center”,
+});
+
+return (
+<div>
+<div style={{ display: “flex”, alignItems: “center”, gap: 8, marginBottom: 8 }}>
+<button onClick={() => goHole(currentHole - 1)} disabled={currentHole === 0} style={navBtn(currentHole === 0)}>‹</button>
+<div style={{ flex: 1, textAlign: “center” }}>
+<div style={{ fontSize: 9, color: G.muted, letterSpacing: “0.25em”, fontFamily: F_SERIF }}>HOLE</div>
+<div style={{ fontSize: 22, fontWeight: 700, color: G.gold, fontFamily: F_NUM, lineHeight: 1.05 }}>
+{currentHole + 1}<span style={{ fontSize: 12, color: G.muted, fontWeight: 400 }}> / {HOLES}</span>
+</div>
+</div>
+<button onClick={onScoreboard} style={{ …navBtn(false), color: G.textDim, fontSize: 14 }}>📋</button>
+<button onClick={onResult} style={{ …navBtn(false), color: G.textDim, fontSize: 14 }}>🏁</button>
+<button onClick={() => goHole(currentHole + 1)} disabled={currentHole === HOLES - 1} style={navBtn(currentHole === HOLES - 1)}>›</button>
+</div>
+
+```
+  <div style={{ display: "flex", gap: 2, marginBottom: 12 }}>
+    {Array.from({ length: HOLES }, (_, i) => {
+      const hasData = enabled.some((g) => pids.some((p) => typeof scores[g.id]?.[i]?.[p] === "number"));
+      const isCur = i === currentHole;
+      return (
+        <button key={i} onClick={() => goHole(i)} style={{ flex: 1, height: 18, borderRadius: 3, border: "none", cursor: "pointer", background: isCur ? G.gold : hasData ? `${G.gold}50` : G.border, color: isCur ? "#0a1109" : G.muted, fontSize: 9, fontWeight: 700, fontFamily: F_NUM, padding: 0, transition: "all 0.15s" }}>{i + 1}</button>
+      );
+    })}
+  </div>
+
+  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, marginBottom: 10, padding: "8px", background: G.surface2, borderRadius: 10, border: `1px solid ${G.border}` }}>
+    {pids.map((p) => {
+      const v = totals[p];
+      return (
+        <div key={p} style={{ display: "flex", alignItems: "center", gap: 6, padding: "2px 4px", minWidth: 0 }}>
+          <div style={{ width: 6, height: 6, borderRadius: 3, background: PALETTE[p], flexShrink: 0 }} />
+          <div style={{ fontSize: 11, color: G.text, fontFamily: F_SERIF, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }}>{names[p]}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: v > 0 ? G.green : v < 0 ? G.red : G.muted, fontFamily: F_NUM, flexShrink: 0 }}>{fmtYen(v)}</div>
+        </div>
+      );
+    })}
+  </div>
+
+  <div style={{ display: "grid", ...gridStyle, gap: 6 }}>
+    {pids.map((p) => {
+      const c = PALETTE[p];
+      const horizontal = playerCount === 3;
+      return (
+        <div key={p} style={{ background: G.surface, border: `1px solid ${G.border}`, borderRadius: 10, padding: horizontal ? "8px 10px" : "10px 10px 6px", minWidth: 0, display: horizontal ? "flex" : "block", alignItems: horizontal ? "center" : undefined, gap: horizontal ? 10 : undefined }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: horizontal ? 0 : 6, paddingBottom: horizontal ? 0 : 6, paddingRight: horizontal ? 8 : 0, borderBottom: horizontal ? "none" : `1px solid ${G.border}`, borderRight: horizontal ? `1px solid ${G.border}` : "none", width: horizontal ? 90 : "auto", flexShrink: 0 }}>
+            <div style={{ width: 8, height: 8, borderRadius: 4, background: c, flexShrink: 0 }} />
+            <div style={{ flex: 1, fontSize: 12, fontWeight: 700, color: G.text, fontFamily: F_SERIF, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{names[p]}</div>
+          </div>
+          <div style={{ flex: horizontal ? 1 : "auto", minWidth: 0 }}>
+            {enabled.map((g) => (
+              <CompactInput key={g.id} label={shortLabel(g.name)} value={scores[g.id]?.[currentHole]?.[p] ?? 0} onChange={(v) => setScore(g.id, p, v)} />
+            ))}
+          </div>
+        </div>
+      );
+    })}
+  </div>
+
+  <div style={{ fontSize: 10, color: G.muted, textAlign: "center", marginTop: 10, fontFamily: F_SERIF, letterSpacing: "0.1em" }}>
+    ※ 数字をタップで0リセット ・ ホールバーで編集 ・ 📋スコアボード ・ 🏁集計
+  </div>
+</div>
+```
+
+);
+}
+
+function ScoreboardScreen({ st, setSt, onBack }) {
+const { playerCount, playerNames, games, scores } = st;
+const pids = Array.from({ length: playerCount }, (_, i) => i);
+const names = playerNames.map((n, i) => n || `P${i + 1}`);
+const enabled = games.filter((g) => g.enabled);
+const [tab, setTab] = useState(enabled.length > 1 ? “all” : enabled[0]?.id);
+const [view, setView] = useState(“pts”);
+const isAll = tab === “all”;
+const game = isAll ? null : enabled.find((g) => g.id === tab) || enabled[0];
+const jumpTo = (h) => setSt((s) => ({ …s, currentHole: h }));
+if (!enabled.length) return null;
+const colW = `${100 / (playerCount + 1)}%`;
+
+const sumYenAtHole = (h, p) =>
+enabled.reduce((acc, g) => acc + calcHoleYenForAll(scores, g.id, h, g.rate, playerCount)[p], 0);
+const sumYenTotal = (p) =>
+enabled.reduce((acc, g) => acc + calcGameTotalYen(scores, g.id, g.rate, p, playerCount), 0);
+
+return (
+<div>
+<div style={{ display: “flex”, gap: 4, marginBottom: 10, overflowX: “auto”, paddingBottom: 4 }}>
+{enabled.length >= 1 && (
+<button onClick={() => { setTab(“all”); setView(“yen”); }} style={{ padding: “8px 14px”, borderRadius: 8, border: `1px solid ${isAll ? G.gold : G.border}`, background: isAll ? `${G.gold}18` : G.surface, color: isAll ? G.gold : G.textDim, fontFamily: F_SERIF, fontSize: 13, fontWeight: isAll ? 700 : 400, cursor: “pointer”, whiteSpace: “nowrap”, flexShrink: 0 }}>Σ 合計</button>
+)}
+{enabled.map((g) => {
+const sel = g.id === tab;
+return (
+<button key={g.id} onClick={() => setTab(g.id)} style={{ padding: “8px 14px”, borderRadius: 8, border: `1px solid ${sel ? G.gold : G.border}`, background: sel ? `${G.gold}18` : G.surface, color: sel ? G.gold : G.textDim, fontFamily: F_SERIF, fontSize: 13, fontWeight: sel ? 700 : 400, cursor: “pointer”, whiteSpace: “nowrap”, flexShrink: 0 }}>{g.name}</button>
+);
+})}
+</div>
+
+```
+  {!isAll && (
+    <div style={{ display: "flex", gap: 4, marginBottom: 10 }}>
+      {[{ id: "pts", label: "点数表示" }, { id: "yen", label: "金額表示" }].map((v) => (
+        <button key={v.id} onClick={() => setView(v.id)} style={{ flex: 1, padding: "7px 0", borderRadius: 6, fontFamily: F_SERIF, fontSize: 12, cursor: "pointer", border: `1px solid ${view === v.id ? G.gold : G.border}`, background: view === v.id ? `${G.gold}18` : "transparent", color: view === v.id ? G.gold : G.textDim, fontWeight: view === v.id ? 700 : 400 }}>{v.label}</button>
+      ))}
+    </div>
+  )}
+
+  <Card style={{ padding: 0, overflow: "hidden" }}>
+    <div style={{ display: "flex", background: G.surface2, borderBottom: `1px solid ${G.border2}`, padding: "10px 0", fontFamily: F_SERIF, fontSize: 11, color: G.muted, letterSpacing: "0.1em" }}>
+      <div style={{ width: colW, textAlign: "center" }}>H</div>
+      {pids.map((p) => (
+        <div key={p} style={{ width: colW, textAlign: "center", color: PALETTE[p], fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 2px" }}>
+          {names[p].length > 4 ? names[p].slice(0, 4) : names[p]}
+        </div>
+      ))}
+    </div>
+    {Array.from({ length: HOLES }, (_, h) => {
+      const hasData = isAll
+        ? enabled.some((g) => pids.some((p) => typeof scores[g.id]?.[h]?.[p] === "number"))
+        : pids.some((p) => typeof scores[game.id]?.[h]?.[p] === "number");
+      const yens = !isAll && view === "yen" ? calcHoleYenForAll(scores, game.id, h, game.rate, playerCount) : null;
+      return (
+        <button key={h} onClick={() => { jumpTo(h); onBack(); }} style={{ display: "flex", width: "100%", background: h === st.currentHole ? `${G.gold}10` : "transparent", borderBottom: `1px solid ${G.border}`, padding: "9px 0", cursor: "pointer", border: "none" }}>
+          <div style={{ width: colW, textAlign: "center", fontSize: 13, color: hasData ? G.gold : G.muted, fontFamily: F_NUM, fontWeight: 700 }}>{h + 1}</div>
+          {pids.map((p) => {
+            if (isAll) {
+              const v = sumYenAtHole(h, p);
+              return <div key={p} style={{ width: colW, textAlign: "center", fontSize: 11, color: v > 0 ? G.green : v < 0 ? G.red : G.muted, fontFamily: F_NUM, fontWeight: v !== 0 ? 700 : 400 }}>{hasData ? fmtYen(v) : "−"}</div>;
+            } else if (view === "pts") {
+              const v = scores[game.id]?.[h]?.[p];
+              const has = typeof v === "number";
+              return <div key={p} style={{ width: colW, textAlign: "center", fontSize: 14, color: !has ? G.muted : ptColor(v), fontFamily: F_NUM, fontWeight: has && v !== 0 ? 700 : 400 }}>{has ? fmtPts(v) : "−"}</div>;
+            } else {
+              const v = yens[p];
+              return <div key={p} style={{ width: colW, textAlign: "center", fontSize: 11, color: v > 0 ? G.green : v < 0 ? G.red : G.muted, fontFamily: F_NUM, fontWeight: v !== 0 ? 700 : 400 }}>{hasData ? fmtYen(v) : "−"}</div>;
+            }
+          })}
+        </button>
+      );
+    })}
+    <div style={{ display: "flex", background: G.surface2, padding: "12px 0", borderTop: `2px solid ${G.gold}` }}>
+      <div style={{ width: colW, textAlign: "center", fontSize: 11, color: G.gold, fontFamily: F_SERIF, fontWeight: 700, letterSpacing: "0.15em" }}>計</div>
+      {pids.map((p) => {
+        if (isAll) {
+          const tot = sumYenTotal(p);
+          return <div key={p} style={{ width: colW, textAlign: "center" }}><div style={{ fontSize: 13, fontWeight: 700, color: tot > 0 ? G.green : tot < 0 ? G.red : G.muted, fontFamily: F_NUM }}>{fmtYenFull(tot)}</div></div>;
+        }
+        const totPts = calcGameTotalPts(scores, game.id, p);
+        const totYen = calcGameTotalYen(scores, game.id, game.rate, p, playerCount);
+        return (
+          <div key={p} style={{ width: colW, textAlign: "center" }}>
+            <div style={{ fontSize: 12, color: ptColor(totPts), fontFamily: F_NUM, fontWeight: 700 }}>{fmtPts(totPts)}pt</div>
+            <div style={{ fontSize: 10, color: totYen > 0 ? G.green : totYen < 0 ? G.red : G.muted, fontFamily: F_NUM, marginTop: 2 }}>{fmtYenFull(totYen)}</div>
+          </div>
+        );
+      })}
+    </div>
+  </Card>
+
+  {isAll && (
+    <Card>
+      <Lbl>ゲーム別 通算内訳</Lbl>
+      {enabled.map((g) => (
+        <div key={g.id} style={{ display: "flex", padding: "6px 0", borderBottom: `1px solid ${G.border}`, alignItems: "center" }}>
+          <div style={{ width: colW, fontSize: 11, color: G.gold, fontFamily: F_SERIF, fontWeight: 700, paddingLeft: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.name}</div>
+          {pids.map((p) => {
+            const v = calcGameTotalYen(scores, g.id, g.rate, p, playerCount);
+            return <div key={p} style={{ width: colW, textAlign: "center", fontSize: 11, color: v > 0 ? G.green : v < 0 ? G.red : G.muted, fontFamily: F_NUM, fontWeight: v !== 0 ? 700 : 400 }}>{fmtYen(v)}</div>;
+          })}
+        </div>
+      ))}
+    </Card>
+  )}
+
+  <div style={{ fontSize: 10, color: G.muted, textAlign: "center", margin: "8px 0 12px" }}>※ 行をタップすると該当ホールの編集画面へ</div>
+  <Btn variant="ghost" onClick={onBack}>← プレー画面に戻る</Btn>
+</div>
+```
+
+);
+}
+
+function ResultScreen({ st, onBack, onReset }) {
+const { playerCount, playerNames, games, scores } = st;
+const pids = Array.from({ length: playerCount }, (_, i) => i);
+const names = playerNames.map((n, i) => n || `P${i + 1}`);
+const enabled = games.filter((g) => g.enabled);
+const grand = pids.map((p) => calcGrand(scores, games, p, playerCount));
+const ranked = […pids].sort((a, b) => grand[b] - grand[a]);
+
+const settlements = [];
+const debtors = pids.map((p) => ({ p, amt: grand[p] < 0 ? -grand[p] : 0 })).filter((d) => d.amt > 0);
+const creditors = pids.map((p) => ({ p, amt: grand[p] > 0 ? grand[p] : 0 })).filter((c) => c.amt > 0);
+let di = 0, ci = 0;
+while (di < debtors.length && ci < creditors.length) {
+const pay = Math.min(debtors[di].amt, creditors[ci].amt);
+if (pay > 0) settlements.push({ from: debtors[di].p, to: creditors[ci].p, amt: pay });
+debtors[di].amt -= pay; creditors[ci].amt -= pay;
+if (debtors[di].amt <= 0) di++;
+if (creditors[ci].amt <= 0) ci++;
+}
+
+return (
+<div>
+<div style={{ textAlign: “center”, marginBottom: 18 }}>
+<div style={{ fontSize: 44, marginBottom: 8 }}>🏁</div>
+<h2 style={{ fontSize: 22, color: G.gold, margin: 0, letterSpacing: “0.15em”, fontFamily: F_SERIF }}>最終結果</h2>
+<div style={{ width: 50, height: 1, background: G.gold, margin: “10px auto”, opacity: 0.5 }} />
+</div>
+<Card>
+<Lbl>順位</Lbl>
+{ranked.map((pid, i) => (
+<div key={pid} style={{ display: “flex”, alignItems: “center”, gap: 10, padding: “12px 0”, borderBottom: i < ranked.length - 1 ? `1px solid ${G.border}` : “none” }}>
+<span style={{ fontSize: 22, width: 36, textAlign: “center” }}>{[“🥇”,“🥈”,“🥉”,“4️⃣”][i]}</span>
+<div style={{ width: 10, height: 10, borderRadius: 5, background: PALETTE[pid], flexShrink: 0 }} />
+<span style={{ flex: 1, fontSize: 15, fontWeight: i === 0 ? 700 : 500, color: G.text, fontFamily: F_SERIF }}>{names[pid]}</span>
+<span style={{ fontSize: 20, fontWeight: 700, color: grand[pid] > 0 ? G.green : grand[pid] < 0 ? G.red : G.muted, fontFamily: F_NUM }}>{fmtYenFull(grand[pid])}</span>
+</div>
+))}
+</Card>
+<Card>
+<Lbl>ゲーム別内訳</Lbl>
+{enabled.map((g) => (
+<div key={g.id} style={{ padding: “10px 0”, borderBottom: `1px solid ${G.border}` }}>
+<div style={{ fontSize: 12, color: G.gold, fontFamily: F_SERIF, fontWeight: 700, marginBottom: 6 }}>
+{g.name} <span style={{ color: G.muted, fontWeight: 400, fontSize: 10 }}>レート¥{g.rate}</span>
+</div>
+<div style={{ display: “flex”, gap: 6 }}>
+{pids.map((p) => {
+const v = calcGameTotalYen(scores, g.id, g.rate, p, playerCount);
+return (
+<div key={p} style={{ flex: 1, textAlign: “center”, padding: “6px 4px”, borderRadius: 6, background: G.bg, border: `1px solid ${G.border}` }}>
+<div style={{ fontSize: 10, color: PALETTE[p], fontFamily: F_SERIF, marginBottom: 2, overflow: “hidden”, textOverflow: “ellipsis”, whiteSpace: “nowrap” }}>{names[p].length > 5 ? names[p].slice(0, 5) : names[p]}</div>
+<div style={{ fontSize: 12, fontWeight: 700, color: v > 0 ? G.green : v < 0 ? G.red : G.muted, fontFamily: F_NUM }}>{fmtYenFull(v)}</div>
+</div>
+);
+})}
+</div>
+</div>
+))}
+</Card>
+{settlements.length > 0 && (
+<Card>
+<Lbl>💴 精算</Lbl>
+{settlements.map((s, i) => (
+<div key={i} style={{ display: “flex”, alignItems: “center”, gap: 8, padding: “12px 0”, fontSize: 14, borderBottom: i < settlements.length - 1 ? `1px solid ${G.border}` : “none”, fontFamily: F_SERIF }}>
+<span style={{ color: G.red, fontWeight: 600 }}>{names[s.from]}</span>
+<span style={{ color: G.muted, fontSize: 18 }}>→</span>
+<span style={{ color: G.green, fontWeight: 600 }}>{names[s.to]}</span>
+<span style={{ marginLeft: “auto”, fontWeight: 700, color: G.gold, fontSize: 17, fontFamily: F_NUM }}>¥{s.amt.toLocaleString()}</span>
+</div>
+))}
+</Card>
+)}
+<div style={{ display: “flex”, gap: 8, marginTop: 8 }}>
+<Btn variant=“ghost” onClick={onBack} style={{ flex: 1, fontSize: 12 }}>← プレーに戻る</Btn>
+<Btn variant=“secondary” onClick={onReset} style={{ flex: 1, fontSize: 12 }}>🔄 新規ゲーム</Btn>
+</div>
+</div>
+);
+}
+
+const INITIAL_GAMES = [
+{ id: “olympic”, name: “オリンピック”, enabled: true, rate: 100, isCustom: false },
+{ id: “vegas”, name: “ラスベガス”, enabled: false, rate: 100, isCustom: false },
+{ id: “custom1”, name: “”, enabled: false, rate: 100, isCustom: true },
+{ id: “custom2”, name: “”, enabled: false, rate: 100, isCustom: true },
+{ id: “custom3”, name: “”, enabled: false, rate: 100, isCustom: true },
+];
+
+function App() {
+const [phase, setPhase] = useState(“home”);
+const [st, setSt] = useState({
+playerCount: 4, playerNames: [””, “”, “”, “”],
+games: INITIAL_GAMES, scores: {}, currentHole: 0,
+});
+const reset = () => { setSt((s) => ({ …s, scores: {}, currentHole: 0 })); setPhase(“home”); };
+const phases = { home: “HOME”, setup: “SETUP”, play: `HOLE ${st.currentHole + 1}`, scoreboard: “SCOREBOARD”, result: “FINAL” };
+
+return (
+<div style={{ minHeight: “100vh”, background: `radial-gradient(ellipse at top,#142019 0%,${G.bg} 70%)`, color: G.text, fontFamily: F_SERIF, maxWidth: 440, margin: “0 auto”, paddingBottom: 20 }}>
+{phase !== “home” && (
+<div style={{ padding: “12px 16px”, borderBottom: `1px solid ${G.border}`, display: “flex”, alignItems: “center”, gap: 12, position: “sticky”, top: 0, background: `${G.bg}f5`, backdropFilter: “blur(10px)”, WebkitBackdropFilter: “blur(10px)”, zIndex: 10 }}>
+<button onClick={() => setPhase(“home”)} style={{ background: “none”, border: “none”, color: G.gold, fontSize: 22, cursor: “pointer”, padding: 0, lineHeight: 1 }}>⛳</button>
+<div style={{ flex: 1 }}>
+<div style={{ fontSize: 13, fontWeight: 700, color: G.gold, letterSpacing: “0.1em”, fontFamily: F_SERIF }}>GOLF POINTS</div>
+<div style={{ fontSize: 9, color: G.muted, letterSpacing: “0.25em”, textTransform: “uppercase” }}>{phases[phase]}</div>
+</div>
+</div>
+)}
+<div style={{ padding: phase === “home” ? “0” : “12px 12px 0” }}>
+{phase === “home” && <HomeScreen onStart={() => setPhase(“setup”)} />}
+{phase === “setup” && <SetupScreen st={st} setSt={setSt} onNext={() => setPhase(“play”)} onBack={() => setPhase(“home”)} />}
+{phase === “play” && <PlayScreen st={st} setSt={setSt} onScoreboard={() => setPhase(“scoreboard”)} onResult={() => setPhase(“result”)} />}
+{phase === “scoreboard” && <ScoreboardScreen st={st} setSt={setSt} onBack={() => setPhase(“play”)} />}
+{phase === “result” && <ResultScreen st={st} onBack={() => setPhase(“play”)} onReset={reset} />}
+</div>
+</div>
+);
+}
+
+ReactDOM.createRoot(document.getElementById(“root”)).render(<App />);
+</script>
+
+</body>
+</html>
